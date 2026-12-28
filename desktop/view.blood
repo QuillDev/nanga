@@ -294,7 +294,6 @@ pub fn State.compose(mut s: State) {
             let at = nako.ui.drop_spot(from, full, 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
             s.paper.list_panel(full, at, own, "sources", rows, nako.ui.ListLook {}, mut s.list, mut s.scroll)
         }
-        s.paper.scroll_bars(full, s.scroll)
         if s.over is .Repo {
             let body = s.paper.modal(full, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "https://" })
@@ -327,6 +326,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         s.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } })
+        if s.over != .Repo {
+            let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
+            for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
+        }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
         if s.over is .Repo { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }

@@ -83,6 +83,9 @@ pub fn State.step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, clock: (
         }
     }
     if s.side.tick(s.now, false) || s.side.is_sliding() { s.is_dirty = true }
+    s.move_bars()
+    // A browser draws again on its next frame. Elsewhere this leaves the processor a rest.
+    r.set_idle_wait_ms(if !s.is_moving() { 30 } else if s.is_fixed { 0 } else { 6 })
     s.search_soon()
     for n in s.needs {
         if s.loading >= MOST_PICTURES { break }

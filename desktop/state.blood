@@ -7,7 +7,7 @@ pub enum Tab { Search, Library, Browse, Extensions }
 pub enum Msg {
     Go(Tab), Side, Typed { key: str, text: str }, Enter, Back,
     PickList, Pick(str), SeeAll(str),
-    Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
 }
 
@@ -40,6 +40,7 @@ pub struct State {
     pub now: u64 = 0
     pub is_dirty: bool = true
     pub scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
+    pub bars: nako.ui.Bars = nako.ui.Bars {}
     pub side: nako.ui.Sidebar = nako.ui.Sidebar { w: 210.0 }
     pub list: nako.ui.ListState = nako.ui.ListState {}
     pub draft: Option<nako.ui.Draft> = .None
@@ -210,6 +211,24 @@ pub fn State.next_chapter(mut s: State) {
     if s.reader is .Some(open) && !open.links.is_empty() { if nanga.core.next_readable(r.about.chapters, open.chapter) is .Some(i) { s.read(i) } }
 }
 
+/// Whether something slides or fades, so the next frame should come at once.
+pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .Some(_) || s.is_dirty }
+
+priv fn bar_id(key: str) -> ui.Id { ui.Id.root().child(key) }
+
+/// Moves the page whose scrollbar is held, and fades bars at rest. Fingers need none.
+pub fn State.move_bars(mut s: State) {
+    if s.is_touch { return }
+    let pages = [nako.ui.Bar { id: bar_id(a.key), rect: ui.Rect.new(a.at.x, a.at.y, a.at.w, a.at.h), at: s.scroll.offset(a.key).y, most: a.most.y } for a in s.scroll.areas]
+    let bars = std.mem.replace(mut s.bars, nako.ui.Bars {})
+    if bars.update(move pages, s.now, { id, to, _most =>
+        let moved: Option<f32> = .None
+        for a in s.scroll.areas.clone() { if bar_id(a.key) == id { s.scroll.set(a.key, nako.ui.Offset { x: s.scroll.offset(a.key).x, y: to }); moved = .Some(to) } }
+        moved
+    }) { s.is_dirty = true }
+    s.bars = move bars
+}
+
 pub fn State.is_kept(s: State, book: nanga.core.Book) -> bool { s.saved.library.any({ b => b.source == book.source && b.id == book.id }) }
 
 pub fn State.on(mut s: State, msg: Msg) {
@@ -246,6 +265,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             s.is_changed = true
         },
         .Turn(ahead) => s.turn_page(ahead),
+        .Bar(op) => s.bars.act(op),
         .Strip(on) => if s.reader is .Some(open) && s.reading is .Some(r) {
             let next = open.clone()
             next.strip = .Some(on)
