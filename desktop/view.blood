@@ -38,7 +38,7 @@ priv fn State.shelf(mut s: State, room: nako.ui.Spot, key: str, books: Vec<nanga
     let row_h = w * 1.5 + 44.0
     let count = books.len() + if waits { n * 2 - books.len() % n } else { 0 }
     let all_h = ((count + n - 1) / n).to_f32() * row_h + s.pad
-    let moved = s.scroll.area(key, room, 0.0, all_h)
+    let moved = s.scroll.area(key, room, 0.0, all_h + s.keyboard)
     s.paper.open(room)
     for i in 0..count {
         let at = nako.ui.spot(room.x + s.pad + (i % n).to_f32() * (w + GAP), room.y + (i / n).to_f32() * row_h - moved.y, w, w * 1.5 + 28.0)
@@ -58,7 +58,7 @@ priv fn State.search_page(mut s: State, room: nako.ui.Spot) {
     let art_h = w * 1.5 + 28.0
     let tall = s.pad
     for f in s.found { tall += if f.waits || !f.books.is_empty() { 44.0 + art_h + 16.0 } else { 44.0 + 40.0 } }
-    let moved = s.scroll.area("search", rest, 0.0, tall)
+    let moved = s.scroll.area("search", rest, 0.0, tall + s.keyboard)
     s.paper.open(rest)
     let y = rest.y - moved.y
     for f in s.found.clone() {
@@ -332,18 +332,20 @@ pub fn State.compose(mut s: State) {
             s.paper.sidebar_fade(full, s.side)
         }
         s.paper.is_still = false
+        // Reaches as far over the top as the keyboard covers, so a modal's middle is the middle of what still shows.
+        let above = nako.ui.spot(0.0, -s.keyboard, full.w, full.h + s.keyboard)
         if s.over is .Sources {
             let rows = nako.ui.narrow(s.choices(), s.narrow, false)
             s.scroll.areas = []
             s.paper.cover(full, 0.0, .Back)
             let own = nako.ui.ListPanel<Msg> { search: .Some(nako.ui.TextField { key: "narrow", label: "Find a source", text: s.narrow.clone(), hint: "Find a source", has_frame: false }) }
-            let at = nako.ui.drop_spot(from, full, 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
+            let at = nako.ui.drop_spot(from, nako.ui.spot(0.0, 0.0, full.w, full.h - s.keyboard), 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
             s.paper.list_panel(full, at, own, "sources", rows, nako.ui.ListLook {}, mut s.list, mut s.scroll)
         }
         if s.over is .Entries && s.reading is .Some(r) {
             let found = s.entries ?? []
             let shown = std.num.min(found.len(), std.num.max(((full.h - 220.0) / 60.0).to_u64(), 1))
-            let body = s.paper.modal(full, nako.ui.Modal { title: "Which one is it on AniList?", body_h: std.num.max(shown, 1).to_f32() * 60.0 + 54.0, width: 460.0 }, .Back)
+            let body = s.paper.modal(above, nako.ui.Modal { title: "Which one is it on AniList?", body_h: std.num.max(shown, 1).to_f32() * 60.0 + 54.0, width: 460.0 }, .Back)
             let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
             if found.is_empty() { s.paper.write(nako.ui.spot(body.x, body.y, body.w, 40.0), if s.entries.is_none() { "Looking" } else { "Nothing with this title" }, GREY) }
             for i in 0..shown {
@@ -354,18 +356,18 @@ pub fn State.compose(mut s: State) {
             s.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
         }
         if s.over is .Server {
-            let body = s.paper.modal(full, nako.ui.Modal { title: "Sync with your server", body_h: 138.0, width: 460.0 }, .Back)
+            let body = s.paper.modal(above, nako.ui.Modal { title: "Sync with your server", body_h: 138.0, width: 460.0 }, .Back)
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "Server address" })
             s.paper.text_field(nako.ui.spot(body.x, body.y + 48.0, body.w, 38.0), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
             s.paper.answers(body.x + body.w, body.y + 100.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
         }
         if s.over is .Repo {
-            let body = s.paper.modal(full, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)
-            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "https://" })
+            let body = s.paper.modal(above, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "Repository link" })
             s.paper.answers(body.x + body.w, body.y + 52.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Add", kind: .Main }, Msg.AddRepo)])
         }
     }
-    if !s.toast.is_empty() { let w = std.f32.min(380.0, full.w - 32.0); let _ = s.paper.toast(full, nako.ui.spot(full.w - w - 16.0, 0.0, w, full.h - 16.0), nako.ui.Toast { message: s.toast.clone() }, .Dismiss) }
+    if !s.toast.is_empty() { let w = std.f32.min(380.0, full.w - 32.0); let _ = s.paper.toast(full, nako.ui.spot(full.w - w - 16.0, 0.0, w, full.h - 16.0 - s.keyboard), nako.ui.Toast { message: s.toast.clone() }, .Dismiss) }
 }
 
 /// Pictures go under everything else, so a cover still lights up under the pointer.

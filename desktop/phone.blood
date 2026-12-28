@@ -5,7 +5,7 @@ pub service Phone {
     fn here() -> bool;
     /// `leave` goes to the home screen.
     fn tell(what: str);
-    /// `back`, or `swipe` with its phase, how far sideways it went and how fast, in points. Doesn't wait for one.
+    /// `back`, `keyboard` with the height it covers, or `swipe` with its phase, how far sideways it went and how fast, in points. Doesn't wait for one.
     fn hear() -> Option<str>;
 }
 
@@ -72,6 +72,7 @@ pub fn State.hear_phone(mut s: State) needs { Phone } {
     while Phone.hear() is .Some(said) {
         let parts = said.split(" ")
         if parts[0] == "swipe" && parts.len() == 4 { s.swipe(std.num.parse_u64(parts[1]) ?? 2, (std.num.parse_f64(parts[2]) ?? 0.0).to_f32(), (std.num.parse_f64(parts[3]) ?? 0.0).to_f32()) }
+        if said.starts_with("keyboard ") { s.keyboard = (std.num.parse_f64(said[9..]) ?? 0.0).to_f32(); s.is_dirty = true }
         if said.starts_with("link ") { s.come_back(said[5..].clone()) }
         if said == "back" { if s.is_new() && s.step > 0 { s.on(.Step(s.step - 1)) } else if s.over != .Nothing || s.reader is .Some(_) || s.reading is .Some(_) { s.on(.Back) } else { Phone.tell("leave") } }
     }

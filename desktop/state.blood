@@ -52,6 +52,8 @@ pub struct State {
     pub toast: str = ""
     /// Used with fingers.
     pub is_touch: bool = false
+    /// How much of the window's bottom a phone's keyboard covers.
+    pub keyboard: f32 = 0.0
     /// Extensions come with the app and can't be added, as in a browser.
     pub is_fixed: bool = false
     /// How far sideways a swipe has moved the page.
