@@ -5,7 +5,7 @@ namespace nanga.engine
 priv const BROWSER: str = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
 priv const MOST_BODY: u64 = 33_554_432
 
-pub bundle Online = { nako_tls.C, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock }
+pub bundle Online = { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 
 /// Finds public addresses only, so a name can't point somewhere else between the check and the connection.
 pub layer PublicLookup(open: bool): http.HostLookup needs { http.HostLookup } {
@@ -101,7 +101,7 @@ priv fn hop(a: Ask, u: std.url.Url, mut jar: Jar, site: Site) -> http.ClientResp
         if kind == "" { r = with_headers(r, [("content-type", b.1.clone())]) }
         r = r.with_bytes_body(std.bytes.of_str(b.0))
     }
-    let sent = provide { PublicLookup(site.source_private), nako_tls.OpenSsl("") } { try nako_tls.ask(r) }
+    let sent = provide { PublicLookup(site.source_private), http.tls.Live } { try ask(r) }
     let got = match move sent { .Ok(g) => g, .Err(e) => fail refused(400, if e is .Response { .. } { "A source response was too large" } else { "Couldn't reach ${u.host}" }) }
     jar.keep(u.host, got.headers)
     got

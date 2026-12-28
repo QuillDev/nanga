@@ -12,6 +12,6 @@ blood build nanga.desktop.main -o build/nanga
 build/nanga
 ```
 
-For Android, `bash android/build.sh` builds a debug APK. It needs the Android SDK and NDK, JDK 21, and arm64 OpenSSL in `~/.cache/nako-android-deps`.
+For Android, `bash android/build.sh` builds a debug APK. It needs the Android SDK, the NDK and JDK 21.
 
 `extensions/` is the repository the app starts with. Its extensions come from [m2k3a/mangayomi-extensions](https://github.com/m2k3a/mangayomi-extensions) (Apache-2.0). WEBTOON's chapter list was changed to follow the site.
