@@ -355,7 +355,7 @@ pub fn State.compose(mut s: State) {
         }
         if s.over is .Server {
             let body = s.paper.modal(full, nako.ui.Modal { title: "Sync with your server", body_h: 138.0, width: 460.0 }, .Back)
-            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "https://" })
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "Server address" })
             s.paper.text_field(nako.ui.spot(body.x, body.y + 48.0, body.w, 38.0), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
             s.paper.answers(body.x + body.w, body.y + 100.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
         }
