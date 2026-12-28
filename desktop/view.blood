@@ -3,6 +3,8 @@ namespace nanga.desktop
 
 priv const GAP: f32 = 18.0
 priv const ROUND: f32 = 14.0
+/// What the sheet puts over its content.
+priv const HANDLE_H: f32 = 14.0
 priv const BACK: str = "m15 18-6-6 6-6"
 priv const GREY: nako.ui.Type = nako.ui.Type { size: 14.0, ink: nako.ui.GREY }
 
@@ -303,6 +305,7 @@ pub fn State.compose(mut s: State) {
     s.arts = []
     s.needs = []
     s.scroll.areas = []
+    s.sheet = .None
     let full = s.window
     let narrow = s.is_narrow()
     s.pad = if narrow { 16.0 } else { 24.0 }
@@ -332,20 +335,12 @@ pub fn State.compose(mut s: State) {
             s.paper.sidebar_fade(full, s.side)
         }
         s.paper.is_still = false
-        // Reaches as far over the top as the keyboard covers, so a modal's middle is the middle of what still shows.
-        let above = nako.ui.spot(0.0, -s.keyboard, full.w, full.h + s.keyboard)
-        if s.over is .Sources {
-            let rows = nako.ui.narrow(s.choices(), s.narrow, false)
-            s.scroll.areas = []
-            s.paper.cover(full, 0.0, .Back)
-            let own = nako.ui.ListPanel<Msg> { search: .Some(nako.ui.TextField { key: "narrow", label: "Find a source", text: s.narrow.clone(), hint: "Find a source", has_frame: false }) }
-            let at = nako.ui.drop_spot(from, nako.ui.spot(0.0, 0.0, full.w, full.h - s.keyboard), 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
-            s.paper.list_panel(full, at, own, "sources", rows, nako.ui.ListLook {}, mut s.list, mut s.scroll)
-        }
+        if s.over is .Sources { s.sources_over(full, from) }
         if s.over is .Entries && s.reading is .Some(r) {
             let found = s.entries ?? []
-            let shown = std.num.min(found.len(), std.num.max(((full.h - 220.0) / 60.0).to_u64(), 1))
-            let body = s.paper.modal(above, nako.ui.Modal { title: "Which one is it on AniList?", body_h: std.num.max(shown, 1).to_f32() * 60.0 + 54.0, width: 460.0 }, .Back)
+            let shown = std.num.min(found.len(), std.num.max(((full.h - 260.0) / 60.0).to_u64(), 1))
+            let list_h = std.num.max(shown, 1).to_f32() * 60.0
+            let body = s.dialog("Which one is it on AniList?", list_h + 16.0 + s.answer_h())
             let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
             if found.is_empty() { s.paper.write(nako.ui.spot(body.x, body.y, body.w, 40.0), if s.entries.is_none() { "Looking" } else { "Nothing with this title" }, GREY) }
             for i in 0..shown {
@@ -353,21 +348,86 @@ pub fn State.compose(mut s: State) {
                 let is_now = e.media == now
                 s.line(nako.ui.spot(body.x, body.y + i.to_f32() * 60.0, body.w, 60.0), e.title, if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, .Some((nako.ui.Button { label: if is_now { "Chosen" } else { "Choose" }, kind: if is_now { .Quiet } else { .Main }, size: 13.0, is_off: is_now }, Msg.Track(e.media))))
             }
-            s.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
+            s.answers(body, list_h + 16.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
         }
         if s.over is .Server {
-            let body = s.paper.modal(above, nako.ui.Modal { title: "Sync with your server", body_h: 138.0, width: 460.0 }, .Back)
-            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "Server address" })
-            s.paper.text_field(nako.ui.spot(body.x, body.y + 48.0, body.w, 38.0), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
-            s.paper.answers(body.x + body.w, body.y + 100.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
+            let tall = s.field_h()
+            let body = s.dialog("Sync with your server", tall * 2.0 + 24.0 + s.answer_h())
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "Server address" })
+            s.paper.text_field(nako.ui.spot(body.x, body.y + tall + 10.0, body.w, tall), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
+            s.answers(body, tall * 2.0 + 24.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
         }
         if s.over is .Repo {
-            let body = s.paper.modal(above, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)
-            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "Repository link" })
-            s.paper.answers(body.x + body.w, body.y + 52.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Add", kind: .Main }, Msg.AddRepo)])
+            let tall = s.field_h()
+            let body = s.dialog("Add repository", tall + 14.0 + s.answer_h())
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "Repository link" })
+            s.answers(body, tall + 14.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Add", kind: .Main }, Msg.AddRepo)])
         }
+        // What was drawn since the page is the sheet's.
+        if s.sheet is .Some(page) { let own = std.mem.replace(mut s.paper, page.clone()); s.sheet = .Some(move own) }
     }
-    if !s.toast.is_empty() { let w = std.f32.min(380.0, full.w - 32.0); let _ = s.paper.toast(full, nako.ui.spot(full.w - w - 16.0, 0.0, w, full.h - 16.0 - s.keyboard), nako.ui.Toast { message: s.toast.clone() }, .Dismiss) }
+    s.notice = s.blank()
+    if !s.toast.is_empty() {
+        let w = std.f32.min(380.0, full.w - 32.0)
+        // Over a sheet it goes above, clear of what is typed and pressed there.
+        let foot = if s.sheet.is_some() { std.f32.max(80.0, s.sheet_top() - HANDLE_H - 12.0) } else { full.h - 16.0 - s.keyboard }
+        let _ = s.notice.toast(full, nako.ui.spot(full.w - w - 16.0, 0.0, w, foot), nako.ui.Toast { message: s.toast.clone() }, .Dismiss)
+    }
+}
+
+priv fn State.blank(s: State) -> nako.ui.Paper<Msg> { nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_touch: s.is_touch } }
+priv fn State.sheet_foot(s: State) -> f32 { s.keyboard + 16.0 }
+/// Where what the sheet holds starts, under its handle.
+priv fn State.sheet_top(s: State) -> f32 { s.window.h - s.sheet_foot() - s.sheet_h }
+priv fn State.field_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
+priv fn State.answer_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
+
+/// Opens a dialog and returns the room for its content: a box in the middle, or on a phone a sheet at the bottom.
+/// Draws on the sheet from here on, and `compose` puts the page back.
+priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot {
+    if !s.is_narrow() {
+        // Reaches as far over the top as the keyboard covers, so its middle is the middle of what still shows.
+        return s.paper.modal(nako.ui.spot(0.0, -s.keyboard, s.window.w, s.window.h + s.keyboard), nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, .Back)
+    }
+    s.sheet_h = 56.0 + body_h
+    let own = s.blank()
+    own.pointer_y -= s.sheet_top()
+    s.sheet = .Some(std.mem.replace(mut s.paper, move own))
+    s.paper.open(nako.ui.spot(0.0, 0.0, s.window.w, s.sheet_h))
+    let body = nako.ui.spot(20.0, 56.0, s.window.w - 40.0, body_h)
+    s.paper.write(nako.ui.spot(body.x, 6.0, body.w, 36.0), title, nako.ui.Type { size: 18.0, face: nako.ui.SEMIBOLD })
+    body
+}
+
+/// A dialog's buttons, `y` down its body. A sheet is pulled down or tapped away instead of cancelled, so its last button takes the whole width.
+priv fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) {
+    if !s.is_narrow() { s.paper.answers(body.x + body.w, body.y + y, s.answer_h(), all); return }
+    let last = all[all.len() - 1]
+    s.paper.button(nako.ui.spot(body.x, body.y + y, body.w, s.answer_h()), nako.ui.Button { size: 15.0, ..last.0.clone() }, last.1.clone())
+}
+
+/// The sources to pick from, under the button at `from` or in a phone's sheet.
+priv fn State.sources_over(mut s: State, full: nako.ui.Spot, from: nako.ui.Spot) {
+    let rows = nako.ui.narrow(s.choices(), s.narrow, false)
+    s.scroll.areas = []
+    let search = nako.ui.TextField { key: "narrow", label: "Find a source", text: s.narrow.clone(), hint: "Find a source" }
+    if !s.is_narrow() {
+        s.paper.cover(full, 0.0, .Back)
+        let own = nako.ui.ListPanel<Msg> { search: .Some(nako.ui.TextField { has_frame: false, ..search }) }
+        let at = nako.ui.drop_spot(from, nako.ui.spot(0.0, 0.0, full.w, full.h - s.keyboard), 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
+        s.paper.list_panel(full, at, own, "sources", rows, nako.ui.ListLook {}, mut s.list, mut s.scroll)
+        return
+    }
+    let tall = s.field_h()
+    // As tall as every source needs, so it keeps its size while the search narrows them.
+    let list_h = std.f32.max(48.0, std.f32.min(nako.ui.list_height(s.choices(), 48.0), full.h * 0.8 - s.keyboard - 56.0 - tall))
+    let body = s.dialog("Source", tall + 8.0 + list_h)
+    s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), search)
+    let at = nako.ui.spot(body.x - 14.0, body.y + tall + 8.0, body.w + 28.0, list_h)
+    s.paper.list(at, "sources", rows, nako.ui.ListLook { row_h: 48.0 }, mut s.list, mut s.scroll)
+    // A finger scrolls it where it is in the window.
+    let top = s.sheet_top()
+    for i in 0..s.scroll.areas.len() { s.scroll.areas[i].at.y += top }
 }
 
 /// Pictures go under everything else, so a cover still lights up under the pointer.
@@ -393,10 +453,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         s.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } })
-        if s.over != .Repo && s.over != .Server && s.over != .Entries {
+        if s.sheet.is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
         }
+        if s.sheet is .Some(own) {
+            let t = nako.ui.Theme.dark()
+            let look = ui.Style { blocks_input: true, bg: .Some(ui.Color.from_rgb(t.rgb(nako.ui.PAPER), 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(t.rgb(nako.ui.LINE), 1.0)) }
+            let frame = nako.ui.SheetFrame { pull: s.sheet_pull, foot: s.sheet_foot(), dim: ui.Color.from_rgb(t.rgb(nako.ui.SHADE), 0.64), handle: .Some(ui.Color.from_rgb(t.rgb(nako.ui.INK), 0.25)), look }
+            nako.ui.sheet(mut v, "sheet", frame, Msg.Back, { y => Msg.PullSheet(y) }) { mut v =>
+                v.stack("content", ui.Box { w: .Fixed(s.window.w), h: .Fixed(s.sheet_h) }) { mut v => own.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) }
+            }
+        }
+        if !s.toast.is_empty() { v.stack("notice", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => s.notice.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) } }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
         if s.over is .Repo | .Server { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }

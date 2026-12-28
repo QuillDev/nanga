@@ -10,7 +10,7 @@ pub enum Msg {
     Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
     Step(u64), Welcomed, Connect, Disconnect, PickEntry, Track(u64),
-    AskServer, AddServer, DropServer,
+    AskServer, AddServer, DropServer, PullSheet(Option<f32>),
 }
 
 @derive(Copy, Eq)
@@ -35,6 +35,13 @@ pub struct Need { pub link: nanga.core.Link, pub is_cover: bool }
 
 pub struct State {
     pub paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
+    /// What is over the page on a phone, drawn from its own top left corner, and how tall it is.
+    pub sheet: Option<nako.ui.Paper<Msg>> = .None
+    pub sheet_h: f32 = 0.0
+    /// How far down a finger holds the sheet.
+    pub sheet_pull: Option<f32> = .None
+    /// The toast, over everything.
+    pub notice: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
     pub text: ui.TextSizes = ui.TextSizes {}
     pub window: nako.ui.Spot = nako.ui.spot(0.0, 0.0, 1200.0, 800.0)
     pub pointer_x: f32 = -1.0
@@ -341,7 +348,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             .Entries => (),
             .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
         },
-        .Back => if s.over != .Nothing { s.over = .Nothing } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
+        .Back => if s.over != .Nothing { s.over = .Nothing; s.sheet_pull = .None; s.toast = "" } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
         .PickList => { s.over = .Sources; s.narrow = ""; s.list.seeks = true; if !s.is_touch { s.wants = "Find a source" } },
         .Pick(id) => { s.over = .Nothing; s.source_query = ""; s.show_source(id) },
         .SeeAll(id) => { s.tab = .Browse; s.source_query = s.query.clone(); s.show_source(id) },
@@ -379,16 +386,19 @@ pub fn State.on(mut s: State, msg: Msg) {
             let repo = s.repo.trim().clone()
             if !repo.starts_with("https://") { s.toast = "Paste a link that starts with https://"; return }
             s.over = .Nothing
+            s.toast = ""
             s.asks.push(.Index { repo })
         },
         .DropRepo(repo) => { s.saved.repos.retain { one => one != repo }; s.offers.retain { o => !o.source.id.starts_with("$repo#") }; s.is_changed = true },
         .Install(id) => for o in s.offers.clone() { if o.source.id == id && !s.installing.contains(id) { s.installing.push(id.clone()); s.asks.push(.Install(o.clone())) } },
         .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: nanga.core.DEX.clone(), waits: false } }; s.is_changed = true },
         .Dismiss => s.toast = "",
+        .PullSheet(y) => s.sheet_pull = y,
         .Step(n) => s.step = n,
         .AskServer => { s.over = .Server; s.server_url = ""; s.server_code = ""; s.wants = "Server address" },
         .AddServer => if s.is_sharing { return } else if nanga.core.server_at(s.server_url, s.server_code) is .Some(server) {
             s.over = .Nothing
+            s.toast = ""
             s.is_sharing = true
             s.asks.push(.Share { server, body: std.json.encode(nanga.core.shared(s.saved)) })
         } else { s.toast = "Use an https:// address and the code from your server" },
@@ -537,5 +547,6 @@ pub fn State.focused(mut s: State, label: str) {
     if now == label { return }
     s.is_dirty = true
     s.draft = .None
-    for one in s.paper.fields { if one.label == label { s.draft = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
+    let fields = if s.sheet is .Some(own) { own.fields.view_of() } else { s.paper.fields.view_of() }
+    for one in fields { if one.label == label { s.draft = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
 }
