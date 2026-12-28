@@ -63,3 +63,11 @@ test "a book opens the way it was last read, or else the way its source says" {
     assert(layout_of(chosen, "dex", "b", long) == .Some(true) && layout_of(chosen, "dex", "b", paged) == .Some(false))
     assert(layout_of(chosen, "other", "a", About {}).is_none())
 }
+
+test "a gone chapter is listed once, unless it can still be read elsewhere, and reading skips it" {
+    let body = r#"{"data":[{"id":"d","attributes":{"chapter":"4"}},{"id":"c","attributes":{"chapter":"3","isUnavailable":true}},{"id":"c2","attributes":{"chapter":"3","isUnavailable":true}},{"id":"b","attributes":{"chapter":"2","isUnavailable":true}},{"id":"b2","attributes":{"chapter":"2","isUnavailable":false}}],"total":5}"#
+    let (all, _) = dex_chapters(std.bytes.of_str(body))?
+    let list = without_copies(all)
+    assert([c.id.clone() for c in list] == ["d", "c", "b2"])
+    assert(list[1].gone && next_readable(list, 3) == .Some(2) && next_readable(list, 2) == .Some(0) && next_readable(list, 0).is_none())
+}

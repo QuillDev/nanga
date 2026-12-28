@@ -160,7 +160,7 @@ priv fn State.mark(mut s: State) {
 /// Opens a chapter, at the page it was left on.
 priv fn State.read(mut s: State, i: u64) {
     let .Some(r) = s.reading else { return }
-    if i >= r.about.chapters.len() { return }
+    if i >= r.about.chapters.len() || r.about.chapters[i].gone { return }
     let chapter = r.about.chapters[i].clone()
     let page: u64 = if s.progress() is .Some(was) && was.chapter == chapter.id && !was.done.contains(chapter.id) { was.page } else { 0 }
     let strip = nanga.core.layout_of(s.saved.layouts, r.source.id, r.book.id, r.about)
@@ -201,8 +201,10 @@ priv fn State.turn_page(mut s: State, ahead: bool) {
     s.reader = .Some(move next)
     s.mark()
 }
-/// The newest chapter comes first, so the next one is before this.
-pub fn State.next_chapter(mut s: State) { if s.reader is .Some(open) && !open.links.is_empty() && open.chapter > 0 { s.read(open.chapter - 1) } }
+pub fn State.next_chapter(mut s: State) {
+    let .Some(r) = s.reading else { return }
+    if s.reader is .Some(open) && !open.links.is_empty() { if nanga.core.next_readable(r.about.chapters, open.chapter) is .Some(i) { s.read(i) } }
+}
 
 pub fn State.is_kept(s: State, book: nanga.core.Book) -> bool { s.saved.library.any({ b => b.source == book.source && b.id == book.id }) }
 

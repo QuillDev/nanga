@@ -98,7 +98,7 @@ pub fn dex_books(body: [u8], ids: Vec<str>) -> Vec<Book> fails { std.json.Bad } 
     books
 }
 
-pub fn dex_chapters_url(book: str, from: u64) -> str { "$API/manga/$book/feed?limit=$FEED_STEP&offset=$from&translatedLanguage[]=en&contentRating[]=safe&includeExternalUrl=0&order[chapter]=desc" }
+pub fn dex_chapters_url(book: str, from: u64) -> str { "$API/manga/$book/feed?limit=$FEED_STEP&offset=$from&translatedLanguage[]=en&contentRating[]=safe&includeExternalUrl=0&includeUnavailable=1&order[chapter]=desc" }
 
 /// One step of a book's chapters, and how many there are in all.
 pub fn dex_chapters(body: [u8]) -> (Vec<Chapter>, u64) fails { std.json.Bad } {
@@ -107,9 +107,10 @@ pub fn dex_chapters(body: [u8]) -> (Vec<Chapter>, u64) fails { std.json.Bad } {
     let all = top.field("data")?
     while all.next_elem()? is .Some(one) {
         let about = one.field("attributes")?
-        let title = if about.opt_str("chapter")? is .Some(n) { "Chapter $n" } else { "Oneshot" }
+        let number = about.opt_str("chapter")? ?? ""
+        let title = if number.is_empty() { "Oneshot" } else { "Chapter $number" }
         if about.opt_str("title")? is .Some(t) && !t.is_empty() { title.push(": $t") }
-        list.push(Chapter { id: one.field("id")?.as_str()?, title, pages: about.u64_or("pages", 0)? })
+        list.push(Chapter { id: one.field("id")?.as_str()?, title, pages: about.u64_or("pages", 0)?, number, gone: if about.opt_field("isUnavailable")? is .Some(v) { v.as_bool()? } else { false } })
     }
     (list, top.field("total")?.as_u64()?)
 }

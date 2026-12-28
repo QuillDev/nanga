@@ -174,10 +174,10 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
     }
     down += 14.0
     let row = nako.ui.Row { at: nako.ui.spot(text_x, down, text_w, 38.0) }
-    if count > 0 {
-        let at = count - 1
+    if nanga.core.next_readable(r.about.chapters, count) is .Some(first) {
+        let at = first
         let label = "Start reading"
-        if was is .Some(p) { for i in 0..count { if r.about.chapters[i].id == p.chapter { at = if p.done.contains(p.chapter) && i > 0 { i - 1 } else { i }; label = "Continue" } } }
+        if was is .Some(p) { for i in 0..count { if r.about.chapters[i].id == p.chapter { at = if p.done.contains(p.chapter) || r.about.chapters[i].gone { nanga.core.next_readable(r.about.chapters, i) ?? (if r.about.chapters[i].gone { first } else { i }) } else { i }; label = "Continue" } } }
         let main = nako.ui.Button { label, kind: .Main }
         s.paper.button(row.next(s.paper.button_width(main, 20.0)), main, .Read(at))
     }
@@ -190,9 +190,9 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
         if !at.meets(room) { continue }
         let c = r.about.chapters[i].clone()
         let (done, note) = if was is .Some(p) { (p.done.contains(c.id), if p.chapter == c.id && !p.done.contains(c.id) { "Page ${p.page + 1}" } else { "" }) } else { (false, "") }
-        s.paper.write(nako.ui.spot(at.x + 12.0, at.y, at.w - 110.0, at.h), s.paper.short(c.title, 14.0, nako.ui.MEDIUM, at.w - 110.0), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, ink: if done { nako.ui.PALE } else { nako.ui.INK } })
-        s.paper.write(nako.ui.spot(at.x + at.w - 92.0, at.y, 80.0, at.h), note, nako.ui.Type { align: .Right, ..GREY })
-        s.paper.press(at, c.title, at.h / 2.0, false, .Some(nako.ui.INK), .Read(i))
+        s.paper.write(nako.ui.spot(at.x + 12.0, at.y, at.w - 130.0, at.h), s.paper.short(c.title, 14.0, nako.ui.MEDIUM, at.w - 130.0), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, ink: if done || c.gone { nako.ui.PALE } else { nako.ui.INK } })
+        s.paper.write(nako.ui.spot(at.x + at.w - 112.0, at.y, 100.0, at.h), if c.gone { "Unavailable" } else { note }, nako.ui.Type { align: .Right, ..GREY })
+        if !c.gone { s.paper.press(at, c.title, at.h / 2.0, false, .Some(nako.ui.INK), .Read(i)) }
     }
 }
 
@@ -214,7 +214,7 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
             i += 1
         }
         if open.page > 0 { s.needs.push(Need { link: open.links[open.page - 1].clone(), is_cover: false }) }
-        if i == open.links.len() && open.chapter > 0 { s.paper.button(nako.ui.spot((full.w - 160.0) / 2.0, y + 24.0, 160.0, 40.0), nako.ui.Button { label: "Next chapter", kind: .Main }, .Read(open.chapter - 1)) }
+        if i == open.links.len() && nanga.core.next_readable(r.about.chapters, open.chapter) is .Some(next) { s.paper.button(nako.ui.spot((full.w - 160.0) / 2.0, y + 24.0, 160.0, 40.0), nako.ui.Button { label: "Next chapter", kind: .Main }, .Read(next)) }
     } else {
         s.whole_page(room, open.links[open.page], s.drag)
         if s.drag < 0.0 && open.page + 1 < open.links.len() { s.whole_page(room, open.links[open.page + 1], s.drag + full.w) }

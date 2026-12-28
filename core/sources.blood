@@ -23,7 +23,23 @@ pub struct Book { pub source: str, pub id: str, pub title: str, pub cover: Link 
 /// Some of a source's books. `more` says there is another page.
 pub struct Shelf { pub books: Vec<Book>, pub more: bool = false }
 
-pub struct Chapter { pub id: str, pub title: str, pub pages: u64 = 0 }
+/// `gone` is one the source lists but no longer lets anyone read.
+pub struct Chapter { pub id: str, pub title: str, pub pages: u64 = 0, pub number: str = "", pub gone: bool = false }
+
+/// The next chapter after `i` that can be read. The newest comes first, so it is before `i`.
+pub fn next_readable(chapters: Vec<Chapter>, i: u64) -> Option<u64> {
+    for back in 1..=std.num.min(i, chapters.len()) { if !chapters[i - back].gone { return .Some(i - back) } }
+    .None
+}
+
+/// Leaves out a gone chapter when the list has another copy of it.
+pub fn without_copies(chapters: Vec<Chapter>) -> Vec<Chapter> {
+    let have: std.Set<str> = std.Set.new()
+    for c in chapters { if !c.gone { let _ = have.insert(c.number.clone()) } }
+    let list: Vec<Chapter> = []
+    for c in chapters { if !c.gone || c.number.is_empty() || have.insert(c.number.clone()) { list.push(c.clone()) } }
+    list
+}
 
 /// The newest chapter comes first. `strip` says whether it is drawn as one long strip, when the source knows.
 pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [], pub strip: Option<bool> = .None }

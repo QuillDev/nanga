@@ -81,7 +81,7 @@ priv fn about(program: str, source: nanga.core.Source, book: str) -> Option<nang
         let (some, total) = (try nanga.core.dex_chapters(step.view_of())).ok()?
         for c in some { out.chapters.push(c.clone()) }
         from += nanga.core.FEED_STEP
-        if some.is_empty() || from >= total { return .Some(out) }
+        if some.is_empty() || from >= total { out.chapters = nanga.core.without_copies(out.chapters); return .Some(out) }
     }
 }
 
