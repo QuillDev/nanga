@@ -17,8 +17,9 @@ pub struct Header { pub name: str, pub value: str }
 @derive(std.Json)
 pub struct Link { pub url: str, pub headers: Vec<Header> = [] }
 
+/// `at` is when it was added to the library, in Unix seconds.
 @derive(std.Json)
-pub struct Book { pub source: str, pub id: str, pub title: str, pub cover: Link }
+pub struct Book { pub source: str, pub id: str, pub title: str, pub cover: Link, pub at: u64 = 0 }
 
 /// Some of a source's books. `more` says there is another page.
 @derive(std.Json)
@@ -50,11 +51,11 @@ pub struct About { pub author: str = "", pub status: str = "", pub text: str = "
 
 /// How far a book has been read. `read_to` is the highest chapter number finished.
 @derive(std.Json)
-pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [], pub read_to: u64 = 0 }
+pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [], pub read_to: u64 = 0, pub at: u64 = 0 }
 
 /// How the reader chose to read a book: scrolling down one strip, or a page at a time.
 @derive(std.Json)
-pub struct Layout { pub source: str, pub book: str, pub strip: bool }
+pub struct Layout { pub source: str, pub book: str, pub strip: bool, pub at: u64 = 0 }
 
 /// What the reader chose for this book, or else what its source says. None leaves it to the pictures.
 pub fn layout_of(layouts: Vec<Layout>, source: str, book: str, about: About) -> Option<bool> {
@@ -64,7 +65,7 @@ pub fn layout_of(layouts: Vec<Layout>, source: str, book: str, about: About) -> 
 
 /// What is kept between runs. `connecting` is set while the reader is off signing in to AniList.
 @derive(std.Json)
-pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub anilist: Option<Account> = .None, pub tracked: Vec<Tracked> = [], pub welcomed: bool = false, pub connecting: bool = false }
+pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub anilist: Option<Account> = .None, pub tracked: Vec<Tracked> = [], pub welcomed: bool = false, pub connecting: bool = false, pub removed: Vec<Removed> = [] }
 
 pub fn language(code: str) -> str {
     match code { "en" => "English", "es" => "Spanish", "it" => "Italian", "ar" => "Arabic", "fr" => "French", "de" => "German", "id" => "Indonesian", "th" => "Thai", "zh" => "Chinese", "ja" => "Japanese", "ko" => "Korean", "ru" => "Russian", "pt" | "pt-br" => "Portuguese", "all" => "All", _ => code.clone() }

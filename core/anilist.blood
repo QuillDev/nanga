@@ -11,7 +11,7 @@ pub struct Account { pub token: str, pub name: str = "", pub until: u64 = 0 }
 
 /// The AniList entry a book is. `media` 0 means the reader chose not to track it. `sent` is the last chapter AniList has.
 @derive(std.Json)
-pub struct Tracked { pub source: str, pub book: str, pub media: u64, pub title: str = "", pub sent: u64 = 0 }
+pub struct Tracked { pub source: str, pub book: str, pub media: u64, pub title: str = "", pub sent: u64 = 0, pub at: u64 = 0 }
 
 /// An AniList entry that could be a book.
 pub struct Entry { pub media: u64, pub title: str, pub also: Vec<str> = [], pub chapters: u64 = 0, pub cover: str = "" }

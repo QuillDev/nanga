@@ -102,3 +102,33 @@ test "a book matches on its own only when one AniList entry has its title" {
     assert found.len() == 3 && sure_match("Overgeared", found).is_none()
     assert sure_match("solo", found) is .Some(e) && e.media == 3
 }
+
+priv fn read_book(chapter: str, done: Vec<str>, read_to: u64, at: u64) -> Progress { Progress { source: "dex", book: "a", chapter: chapter.clone(), title: "", done: done.clone(), read_to, at } }
+
+test "two devices keep every chapter read on either, and the place read last" {
+    let phone = Shared { progress: [read_book("c5", ["c4"], 4, 200)] }
+    let desk = Shared { progress: [read_book("c2", ["c1", "c7"], 7, 100)] }
+    for both in [joined(phone, desk), joined(desk, phone)] {
+        let p = both.progress[0].clone()
+        assert both.progress.len() == 1 && p.chapter == "c5" && p.read_to == 7
+        assert p.done.len() == 3 && p.done.contains("c1") && p.done.contains("c4") && p.done.contains("c7")
+    }
+}
+
+test "a book removed on one device stays removed until it is added again" {
+    let book = Book { source: "dex", id: "a", title: "A", cover: Link { url: "" }, at: 100 }
+    let has = Shared { library: [book.clone()] }
+    let removed = Shared { removed: [Removed { source: "dex", id: "a", at: 150 }] }
+    let again = Shared { library: [Book { at: 200, ..book.clone() }] }
+    assert joined(has, removed).library.is_empty() && joined(removed, has).library.is_empty()
+    assert joined(joined(has, removed), again).library.len() == 1 && joined(again, joined(removed, has)).library.len() == 1
+}
+
+test "syncing never shares the AniList sign-in, and keeps what this device already told AniList" {
+    let own = Saved { anilist: .Some(Account { token: "secret-token" }), tracked: [Tracked { source: "dex", book: "a", media: 5, sent: 12, at: 10 }] }
+    assert !std.json.encode(shared(own)).contains("secret-token")
+    take_shared(mut own, Shared { tracked: [Tracked { source: "dex", book: "a", media: 5, at: 20 }] })
+    assert own.tracked[0].sent == 12 && own.anilist.is_some()
+    take_shared(mut own, Shared { tracked: [Tracked { source: "dex", book: "a", media: 6, at: 30 }] })
+    assert own.tracked[0].media == 6 && own.tracked[0].sent == 0
+}

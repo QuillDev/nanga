@@ -1,0 +1,74 @@
+/// Joining what two devices know. The newer change to a book wins, and chapters read on either stay read.
+namespace nanga.core
+
+/// A book taken out of the library, so another device doesn't bring it back.
+@derive(std.Json)
+pub struct Removed { pub source: str, pub id: str, pub at: u64 }
+
+/// What devices share. The AniList sign-in and installed extensions stay on each device.
+@derive(std.Json)
+pub struct Shared { pub library: Vec<Book> = [], pub removed: Vec<Removed> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub tracked: Vec<Tracked> = [] }
+
+/// `sent` is about this device's own AniList account, so it isn't shared.
+pub fn shared(s: Saved) -> Shared {
+    let tracked = s.tracked.clone()
+    for t in mut tracked { t.sent = 0 }
+    Shared { library: s.library.clone(), removed: s.removed.clone(), progress: s.progress.clone(), layouts: s.layouts.clone(), tracked }
+}
+
+priv fn joined_progress(a: Progress, b: Progress) -> Progress {
+    let out = if b.at > a.at { b.clone() } else { a.clone() }
+    out.done = a.done.clone()
+    for c in b.done { if !out.done.contains(c) { out.done.push(c.clone()) } }
+    out.read_to = std.num.max(a.read_to, b.read_to)
+    out
+}
+
+/// Neither side's order matters to what is kept. Books and progress come back newest first.
+pub fn joined(a: Shared, b: Shared) -> Shared {
+    let out = a.clone()
+    for r in b.removed {
+        let known = false
+        for o in mut out.removed { if o.source == r.source && o.id == r.id { known = true; o.at = std.num.max(o.at, r.at) } }
+        if !known { out.removed.push(r.clone()) }
+    }
+    for x in b.library {
+        let known = false
+        for i in 0..out.library.len() { if out.library[i].source == x.source && out.library[i].id == x.id { known = true; if x.at > out.library[i].at { out.library[i] = x.clone() } } }
+        if !known { out.library.push(x.clone()) }
+    }
+    let gone = out.removed.clone()
+    out.library.retain { x => !gone.any({ r => r.source == x.source && r.id == x.id && r.at >= x.at }) }
+    let kept = out.library.clone()
+    out.removed.retain { r => !kept.any({ x => x.source == r.source && x.id == r.id }) }
+    for x in b.progress {
+        let known = false
+        for i in 0..out.progress.len() { if out.progress[i].source == x.source && out.progress[i].book == x.book { known = true; out.progress[i] = joined_progress(out.progress[i], x) } }
+        if !known { out.progress.push(x.clone()) }
+    }
+    for x in b.layouts {
+        let known = false
+        for i in 0..out.layouts.len() { if out.layouts[i].source == x.source && out.layouts[i].book == x.book { known = true; if x.at > out.layouts[i].at { out.layouts[i] = x.clone() } } }
+        if !known { out.layouts.push(x.clone()) }
+    }
+    for x in b.tracked {
+        let known = false
+        for i in 0..out.tracked.len() { if out.tracked[i].source == x.source && out.tracked[i].book == x.book { known = true; if x.at > out.tracked[i].at { out.tracked[i] = x.clone() } } }
+        if !known { out.tracked.push(x.clone()) }
+    }
+    out.library.sort_by { x, y => y.at.cmp(x.at) }
+    out.progress.sort_by { x, y => y.at.cmp(x.at) }
+    out
+}
+
+/// Takes in what the other devices know. What AniList was already told is kept while a book's entry stays the same.
+pub fn take_shared(mut s: Saved, from: Shared) {
+    let had = s.tracked.clone()
+    let all = joined(shared(s), from)
+    s.library = all.library.clone()
+    s.removed = all.removed.clone()
+    s.progress = all.progress.clone()
+    s.layouts = all.layouts.clone()
+    s.tracked = all.tracked.clone()
+    for t in mut s.tracked { for h in had { if h.source == t.source && h.book == t.book && h.media == t.media { t.sent = h.sent } } }
+}

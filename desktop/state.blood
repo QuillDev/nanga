@@ -170,6 +170,7 @@ priv fn State.mark(mut s: State) {
     one.chapter = chapter.id.clone()
     one.title = chapter.title.clone()
     one.page = open.page
+    one.at = s.wall
     if open.page + 1 >= open.links.len() && !one.done.contains(chapter.id) {
         one.done.push(chapter.id.clone())
         one.read_to = std.num.max(one.read_to, nanga.core.chapter_number(chapter) ?? 0)
@@ -234,7 +235,7 @@ pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .So
 pub fn State.tracked(s: State, source: str, book: str) -> Option<nanga.core.Tracked> { for t in s.saved.tracked { if t.source == source && t.book == book { return .Some(t.clone()) } }; .None }
 priv fn State.track(mut s: State, source: str, book: str, media: u64, title: str) {
     s.saved.tracked.retain { t => t.source != source || t.book != book }
-    s.saved.tracked.push(nanga.core.Tracked { source: source.clone(), book: book.clone(), media, title: title.clone() })
+    s.saved.tracked.push(nanga.core.Tracked { source: source.clone(), book: book.clone(), media, title: title.clone(), at: s.wall })
     s.is_changed = true
 }
 
@@ -327,7 +328,11 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Read(i) => s.read(i),
         .Keep => if s.reading is .Some(r) {
             let book = r.book.clone()
-            if s.is_kept(book) { s.saved.library.retain { b => b.source != book.source || b.id != book.id } } else { s.saved.library.insert(0, book) ?? () }
+            s.saved.removed.retain { b => b.source != book.source || b.id != book.id }
+            if s.is_kept(book) {
+                s.saved.library.retain { b => b.source != book.source || b.id != book.id }
+                s.saved.removed.push(nanga.core.Removed { source: book.source.clone(), id: book.id.clone(), at: s.wall })
+            } else { book.at = s.wall; s.saved.library.insert(0, book) ?? () }
             s.is_changed = true
         },
         .Turn(ahead) => s.turn_page(ahead),
@@ -337,7 +342,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             next.strip = .Some(on)
             next.into = 0.0
             s.reader = .Some(move next)
-            let own = nanga.core.Layout { source: r.source.id.clone(), book: r.book.id.clone(), strip: on }
+            let own = nanga.core.Layout { source: r.source.id.clone(), book: r.book.id.clone(), strip: on, at: s.wall }
             s.saved.layouts.retain { one => one.source != own.source || one.book != own.book }
             s.saved.layouts.push(own)
             s.is_changed = true
