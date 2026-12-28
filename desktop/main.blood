@@ -9,7 +9,12 @@ priv const REPO: str = "https://raw.githubusercontent.com/QuillDev/nanga/main/ex
 priv fn folder() -> str needs { std.sys.Env } { std.sys.Env.var("NANGA_CONFIG") ?? std.path.join(nako.native.config_root(), "nanga") }
 
 priv fn open_saved(path: str) -> nanga.core.Saved needs { std.sys.Fs } {
-    try { std.json.decode<nanga.core.Saved>(std.sys.Fs.read_text(path)?)? } catch { _ => nanga.core.Saved { repos: [REPO.clone()] } }
+    try {
+        let saved = std.json.decode<nanga.core.Saved>(std.sys.Fs.read_text(path)?)?
+        // Someone who read here before the welcome screens existed needs none.
+        if !saved.library.is_empty() || !saved.progress.is_empty() { saved.welcomed = true }
+        saved
+    } catch { _ => nanga.core.Saved { repos: [REPO.clone()] } }
 }
 
 priv fn focused_label(scene: ui.Scene<Msg>) -> str {
@@ -33,10 +38,12 @@ priv fn labelled(scene: ui.Scene<Msg>, label: str) -> Option<ui.Id> {
     .None
 }
 
-priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs } {
+priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let path = std.path.join(folder(), "library.json")
     let text = nako.native.text_sizes()
     let s = State { text, saved: open_saved(path), is_touch: Phone.here() }
+    // Only the phone app can be sent back to from the browser so far.
+    if s.is_touch { s.client = nanga.core.ANILIST_CLIENT.clone() }
     if !s.is_touch { s.wants = "Search every source" }
     for repo in s.saved.repos { s.asks.push(.Index { repo: repo.clone() }) }
     if !s.saved.library.is_empty() { s.tab = .Library }
@@ -44,7 +51,9 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
     defer r.close()
     r.set_idle_wait_ms(30)
     loop {
-        if s.step(mut r, { => std.perf.now_ns() }, { => news.try_recv().ok() }) is .Some(code) { return code }
+        s.wall = std.num.max(std.sys.Clock.wall().ns / 1_000_000_000, 0).to_u64()
+        if s.turn_window(mut r, { => std.perf.now_ns() }, { => news.try_recv().ok() }) is .Some(code) { return code }
+        if !s.link.is_empty() { Phone.tell("open ${std.mem.replace(mut s.link, "")}") }
         for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
         if std.mem.replace(mut s.is_changed, false) {
             let kept: bool = try { std.sys.Fs.make_dir_all(folder())?; std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(s.saved)))?; true } catch { _ => false }
@@ -54,7 +63,7 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
 }
 
 /// One turn of the window. Afterwards `asks` holds what to look up. Gives the exit code once it closes.
-pub fn State.step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, clock: () -> u64 from { clock }, news: () -> Option<News> from { news }) -> Option<u8> needs { ui.WindowHost, Phone } {
+pub fn State.turn_window(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, clock: () -> u64 from { clock }, news: () -> Option<News> from { news }) -> Option<u8> needs { ui.WindowHost, Phone } {
     if s.is_dirty { s.compose(); r.invalidate_all() }
     let going = r.next(mut s,
         { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 340.0, h: 400.0 }) } }) },
@@ -87,6 +96,7 @@ pub fn State.step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, clock: (
     // A browser draws again on its next frame. Elsewhere this leaves the processor a rest.
     r.set_idle_wait_ms(if !s.is_moving() { 30 } else if s.is_fixed { 0 } else { 6 })
     s.search_soon()
+    s.send_progress()
     for n in s.needs {
         if s.loading >= MOST_PICTURES { break }
         if s.pictures.contains(n.link.url) { continue }

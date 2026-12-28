@@ -71,3 +71,34 @@ test "a gone chapter is listed once, unless it can still be read elsewhere, and 
     assert([c.id.clone() for c in list] == ["d", "c", "b2"])
     assert(list[1].gone && next_readable(list, 3) == .Some(2) && next_readable(list, 2) == .Some(0) && next_readable(list, 0).is_none())
 }
+
+test "progress sent to AniList only goes up and stops at the last chapter" {
+    let reading = Listed { status: "CURRENT", progress: 10, chapters: 24 }
+    assert update_for(9, reading).is_none() && update_for(10, reading).is_none() && update_for(0, Listed {}).is_none()
+    assert update_for(12, reading) == .Some(Update { progress: 12, status: "CURRENT" })
+    assert update_for(30, reading) == .Some(Update { progress: 24, status: "COMPLETED" })
+    assert update_for(3, Listed { status: "PLANNING" }) == .Some(Update { progress: 3, status: "CURRENT" })
+    assert update_for(3, Listed { status: "REPEATING", progress: 1, chapters: 24 }) == .Some(Update { progress: 3, status: "REPEATING" })
+}
+
+priv fn titled(t: str) -> Option<u64> { chapter_number(Chapter { id: "x", title: t.clone() }) }
+
+test "a chapter's number comes from its source, or else its title" {
+    assert chapter_number(Chapter { id: "x", title: "Chapter 9", number: "10.5" }) == .Some(10)
+    assert titled("Chapter 353 - A Lucky Day") == .Some(353) && titled("Ep. 34 - Pretty Hurts") == .Some(34) && titled("Ep 30 - 2 Hearts") == .Some(30)
+    assert titled("Oneshot").is_none() && titled("Prologue").is_none()
+}
+
+test "only AniList's own link signs in, and its token can't carry anything else" {
+    let ok = signed_in("nanga://anilist#access_token=abcdefghij.klmnopqrst-_1&token_type=Bearer&expires_in=100", 50)
+    assert ok is .Some(a) && a.token == "abcdefghij.klmnopqrst-_1" && a.until == 150
+    assert signed_in("nanga://anilist#access_token=abcdefghijklmnopqrst%0d%0aX&expires_in=1", 0).is_none()
+    assert signed_in("https://evil.example/#access_token=abcdefghijklmnopqrstuv", 0).is_none() && signed_in("nanga://anilist?error=denied", 0).is_none()
+}
+
+test "a book matches on its own only when one AniList entry has its title" {
+    let body = r#"{"data":{"Page":{"media":[{"id":105664,"chapters":24,"title":{"romaji":"Temppal","english":null,"native":"x"},"synonyms":["Overgeared"]},{"id":117460,"chapters":null,"title":{"romaji":"Temppal","english":"Overgeared","native":"x"},"synonyms":[]},{"id":3,"title":{"romaji":"Solo","english":"Solo!"},"synonyms":[]}]}}}"#
+    let found = entries(body) ?? []
+    assert found.len() == 3 && sure_match("Overgeared", found).is_none()
+    assert sure_match("solo", found) is .Some(e) && e.media == 3
+}

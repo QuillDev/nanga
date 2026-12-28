@@ -64,7 +64,7 @@ pub fn turn(id: u64) -> u32 {
         let heard = std.mem.replace(mut page.heard, [])
         heard.reverse()
         let now = ui.WindowHost.now_ns()
-        let ended = page.state.step(mut page.runner, { => now }, { => (try heard.pop()).ok() })
+        let ended = page.state.turn_window(mut page.runner, { => now }, { => (try heard.pop()).ok() })
         for ask in std.mem.replace(mut page.state.asks, []) { send(ask) }
         if std.mem.replace(mut page.state.is_changed, false) { Browser.save(std.bytes.of_str(std.json.encode(page.state.saved))) }
         std.hot.box_put<Page>(id, move page)

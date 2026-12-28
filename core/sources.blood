@@ -43,13 +43,14 @@ pub fn without_copies(chapters: Vec<Chapter>) -> Vec<Chapter> {
     list
 }
 
+/// `anilist` is its AniList entry, when the source says.
 /// The newest chapter comes first. `strip` says whether it is drawn as one long strip, when the source knows.
 @derive(std.Json)
-pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [], pub strip: Option<bool> = .None }
+pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [], pub strip: Option<bool> = .None, pub anilist: u64 = 0 }
 
-/// How far a book has been read.
+/// How far a book has been read. `read_to` is the highest chapter number finished.
 @derive(std.Json)
-pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [] }
+pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [], pub read_to: u64 = 0 }
 
 /// How the reader chose to read a book: scrolling down one strip, or a page at a time.
 @derive(std.Json)
@@ -61,9 +62,9 @@ pub fn layout_of(layouts: Vec<Layout>, source: str, book: str, about: About) -> 
     about.strip
 }
 
-/// What is kept between runs.
+/// What is kept between runs. `connecting` is set while the reader is off signing in to AniList.
 @derive(std.Json)
-pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [] }
+pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub anilist: Option<Account> = .None, pub tracked: Vec<Tracked> = [], pub welcomed: bool = false, pub connecting: bool = false }
 
 pub fn language(code: str) -> str {
     match code { "en" => "English", "es" => "Spanish", "it" => "Italian", "ar" => "Arabic", "fr" => "French", "de" => "German", "id" => "Indonesian", "th" => "Thai", "zh" => "Chinese", "ja" => "Japanese", "ko" => "Korean", "ru" => "Russian", "pt" | "pt-br" => "Portuguese", "all" => "All", _ => code.clone() }

@@ -9,10 +9,11 @@ pub enum Msg {
     PickList, Pick(str), SeeAll(str),
     Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
+    Step(u64), Welcomed, Connect, Disconnect, PickEntry, Track(u64),
 }
 
 @derive(Copy, Eq)
-pub enum Over { Nothing, Sources, Repo }
+pub enum Over { Nothing, Sources, Repo, Entries }
 
 /// One source's answer to a search, or the one being browsed.
 pub struct Found { pub source: str, pub books: Vec<nanga.core.Book> = [], pub page: u64 = 1, pub more: bool = false, pub waits: bool = true, pub failed: bool = false }
@@ -80,6 +81,19 @@ pub struct State {
     pub asks: Vec<Ask> = []
     /// Pictures asked for and not here yet.
     pub loading: u64 = 0
+
+    /// The app's number at AniList, or empty where signing in can't work.
+    pub client: str = ""
+    /// The time of day, in Unix seconds.
+    pub wall: u64 = 0
+    /// Which welcome screen shows.
+    pub step: u64 = 0
+    /// A link to open in the browser.
+    pub link: str = ""
+    /// What the book being read could be on AniList. None while it is looked up.
+    pub entries: Option<Vec<nanga.core.Entry>> = .None
+    pub is_syncing: bool = false
+    pub sync_at: u64 = 0
 }
 
 /// Too narrow for a sidebar.
@@ -156,7 +170,10 @@ priv fn State.mark(mut s: State) {
     one.chapter = chapter.id.clone()
     one.title = chapter.title.clone()
     one.page = open.page
-    if open.page + 1 >= open.links.len() && !one.done.contains(chapter.id) { one.done.push(chapter.id.clone()) }
+    if open.page + 1 >= open.links.len() && !one.done.contains(chapter.id) {
+        one.done.push(chapter.id.clone())
+        one.read_to = std.num.max(one.read_to, nanga.core.chapter_number(chapter) ?? 0)
+    }
     s.saved.progress.retain { p => p.source != one.source || p.book != one.book }
     s.saved.progress.insert(0, one) ?? ()
     s.is_changed = true
@@ -214,6 +231,54 @@ pub fn State.next_chapter(mut s: State) {
 /// Whether something slides or fades, so the next frame should come at once.
 pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .Some(_) || s.is_dirty }
 
+pub fn State.tracked(s: State, source: str, book: str) -> Option<nanga.core.Tracked> { for t in s.saved.tracked { if t.source == source && t.book == book { return .Some(t.clone()) } }; .None }
+priv fn State.track(mut s: State, source: str, book: str, media: u64, title: str) {
+    s.saved.tracked.retain { t => t.source != source || t.book != book }
+    s.saved.tracked.push(nanga.core.Tracked { source: source.clone(), book: book.clone(), media, title: title.clone() })
+    s.is_changed = true
+}
+
+/// Everything read is sent again after the next sign-in, which could be to another account.
+priv fn State.sign_out(mut s: State) {
+    s.saved.anilist = .None
+    for t in mut s.saved.tracked { t.sent = 0 }
+    s.is_changed = true
+}
+
+/// Works out how far a book was read before the app kept count.
+priv fn State.count_done(mut s: State, source: str, book: str, chapters: Vec<nanga.core.Chapter>) {
+    for p in mut s.saved.progress {
+        if p.source != source || p.book != book { continue }
+        let most = p.read_to
+        for c in chapters { if p.done.contains(c.id) { most = std.num.max(most, nanga.core.chapter_number(c) ?? 0) } }
+        if most != p.read_to { p.read_to = most; s.is_changed = true }
+    }
+}
+
+/// Takes the link AniList sends the reader back with. One that wasn't asked for could be someone else's account.
+pub fn State.come_back(mut s: State, link: str) {
+    if !s.saved.connecting { return }
+    s.saved.connecting = false
+    s.is_changed = true
+    s.is_dirty = true
+    if nanga.core.signed_in(link, s.wall) is .Some(account) { s.asks.push(.SignIn(account)) } else { s.toast = "AniList wasn't connected" }
+}
+
+/// Sends the next book AniList is behind on, one at a time.
+pub fn State.send_progress(mut s: State) {
+    if s.is_syncing || s.now < s.sync_at { return }
+    let .Some(account) = s.saved.anilist else { return }
+    for t in s.saved.tracked {
+        if t.media == 0 { continue }
+        for p in s.saved.progress {
+            if p.source != t.source || p.book != t.book || p.read_to <= t.sent { continue }
+            s.is_syncing = true
+            s.asks.push(.Sync { token: account.token.clone(), source: t.source.clone(), book: t.book.clone(), media: t.media, read_to: p.read_to })
+            return
+        }
+    }
+}
+
 priv fn bar_id(key: str) -> ui.Id { ui.Id.root().child(key) }
 
 /// Moves the page whose scrollbar is held, and fades bars at rest. Fingers need none.
@@ -246,6 +311,7 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Enter => match s.over {
             .Repo => s.on(.AddRepo),
             .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
+            .Entries => (),
             .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
         },
         .Back => if s.over != .Nothing { s.over = .Nothing } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
@@ -288,6 +354,21 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Install(id) => for o in s.offers.clone() { if o.source.id == id && !s.installing.contains(id) { s.installing.push(id.clone()); s.asks.push(.Install(o.clone())) } },
         .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: nanga.core.DEX.clone(), waits: false } }; s.is_changed = true },
         .Dismiss => s.toast = "",
+        .Step(n) => s.step = n,
+        .Welcomed => { s.saved.welcomed = true; s.is_changed = true; s.tab = .Search },
+        .Connect => { s.saved.connecting = true; s.is_changed = true; s.link = nanga.core.sign_in_url(s.client) },
+        .Disconnect => s.sign_out(),
+        .PickEntry => if s.reading is .Some(r) {
+            s.over = .Entries
+            s.entries = .None
+            s.asks.push(.Match { source: r.source.id.clone(), book: r.book.id.clone(), title: r.book.title.clone() })
+        },
+        .Track(media) => if s.reading is .Some(r) {
+            s.over = .Nothing
+            let title = ""
+            for e in s.entries ?? [] { if e.media == media { title = e.title.clone() } }
+            s.track(r.source.id, r.book.id, media, title)
+        },
     }
 }
 
@@ -310,7 +391,14 @@ pub fn State.hear(mut s: State, news: News) {
             let next = r.clone()
             next.waits = false
             if got is .Some(a) { next.about = a.clone() } else { next.failed = true }
+            let (source, book) = (next.source.id.clone(), next.book.clone())
             s.reading = .Some(move next)
+            if got is .Some(a) {
+                s.count_done(source, book.id, a.chapters)
+                if s.saved.anilist.is_some() && s.tracked(source, book.id).is_none() {
+                    if a.anilist > 0 { s.track(source, book.id, a.anilist, book.title) } else { s.asks.push(.Match { source, book: book.id.clone(), title: book.title.clone() }) }
+                }
+            }
         },
         .Pages { turn, got } => if turn == s.turn && s.reader is .Some(r) {
             let next = r.clone()
@@ -333,6 +421,27 @@ pub fn State.hear(mut s: State, news: News) {
             } else { s.toast = "Couldn't install $name" }
         },
         .Picture { .. } => (),
+        .SignedIn(got) => if got is .Some(account) {
+            s.saved.anilist = .Some(account.clone())
+            s.saved.welcomed = true
+            s.is_changed = true
+            s.toast = "Connected to AniList as ${account.name}"
+        } else { s.toast = "Couldn't sign in to AniList. Try again" },
+        .Matched { source, book, got } => if s.reading is .Some(r) && r.source.id == source && r.book.id == book {
+            let found = got ?? []
+            s.entries = .Some(found.clone())
+            if s.over != .Entries && got.is_some() && s.tracked(source, book).is_none() && nanga.core.sure_match(r.book.title, found) is .Some(e) { s.track(source, book, e.media, e.title) }
+        },
+        .Synced { source, book, read_to, how } => {
+            s.is_syncing = false
+            // AniList allows 30 requests a minute, and one of these takes two.
+            s.sync_at = s.now + match how { .Failed => 60_000_000_000u64, _ => 5_000_000_000 }
+            match how {
+                .Sent => { for t in mut s.saved.tracked { if t.source == source && t.book == book { t.sent = std.num.max(t.sent, read_to) } }; s.is_changed = true },
+                .SignedOut => { s.sign_out(); s.toast = "Your AniList sign-in ran out. Connect it again in Settings" },
+                .Failed => (),
+            }
+        },
     }
 }
 

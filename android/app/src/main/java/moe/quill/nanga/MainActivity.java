@@ -1,6 +1,9 @@
 package moe.quill.nanga;
 
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.widget.FrameLayout;
 
@@ -27,13 +30,19 @@ public final class MainActivity extends ComponentActivity {
         EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
         super.onCreate(state);
         view = new BloodView(this, bytes -> {
-            if (new String(bytes, StandardCharsets.UTF_8).equals("leave")) moveTaskToBack(true);
+            String word = new String(bytes, StandardCharsets.UTF_8);
+            if (word.equals("leave")) moveTaskToBack(true);
+            if (word.startsWith("open https://")) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(word.substring(5)))); }
+                catch (ActivityNotFoundException none) { /* No browser. */ }
+            }
         }, false) {
             @Override protected void swiped(int id, int phase, int dx, int at) { swipe(id, phase, dx, at); }
         };
         // The app reads this before anything else.
         say("HOME=" + getFilesDir() + "\nNANGA_CONFIG=" + getFilesDir() + "\nTMPDIR=" + getCacheDir()
                 + "\nNANGA_PLUGIN=" + getApplicationInfo().nativeLibraryDir + "/libnanga_plugin.so");
+        if (state == null) follow(getIntent());
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0A0A0A);
         root.addView(view);
@@ -49,6 +58,18 @@ public final class MainActivity extends ComponentActivity {
             @Override
             public void handleOnBackPressed() { say("back"); }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        follow(intent);
+    }
+
+    /** Passes on the link that opened the app, if one did. */
+    private void follow(Intent intent) {
+        Uri link = intent.getData();
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && link != null) say("link " + link);
     }
 
     /** Sends a swipe on in points, with how fast the finger is going. */

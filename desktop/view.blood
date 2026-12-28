@@ -116,19 +116,54 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
     s.paper.block(nako.ui.spot(at.x, at.y + at.h - 1.0, at.w, 1.0), nako.ui.LINE, 0.0)
 }
 
+/// The first run, before anything has been read.
+pub fn State.is_new(s: State) -> bool { !s.saved.welcomed && !s.is_fixed }
+
+priv fn State.welcome_page(mut s: State, full: nako.ui.Spot) {
+    s.paper.open(full)
+    let w = std.f32.min(full.w - 48.0, 440.0)
+    let x = (full.w - w) / 2.0
+    let top = std.f32.max(48.0, full.h * 0.12)
+    let title = nako.ui.Type { size: 28.0, face: nako.ui.SEMIBOLD }
+    let foot = std.f32.min(full.h - 80.0, top + 560.0)
+    if s.step == 0 {
+        let y = top + s.paper.paragraph(x, top, w, "Where do you want to read?", title, 36.0) + 24.0
+        for one in s.sources() { s.line(nako.ui.spot(x, y, w, 56.0), one.name, "", .Some((nako.ui.Button { label: "Added", size: 13.0, is_off: true }, Msg.Dismiss))); y += 56.0 }
+        let have = s.sources()
+        for o in s.offers.clone() {
+            if have.any({ h => h.id == o.source.id }) || y + 56.0 > foot { continue }
+            let busy = s.installing.contains(o.source.id)
+            s.line(nako.ui.spot(x, y, w, 56.0), o.source.name, "", .Some((nako.ui.Button { label: if busy { "Adding" } else { "Add" }, kind: .Main, size: 13.0, is_off: busy }, Msg.Install(o.source.id.clone()))))
+            y += 56.0
+        }
+        s.paper.button(nako.ui.spot(x, foot, w, 48.0), nako.ui.Button { label: "Continue", kind: .Main, size: 15.0 }, if s.client.is_empty() { .Welcomed } else { .Step(1) })
+        return
+    }
+    let y = top + s.paper.paragraph(x, top, w, "Keep your place on AniList", title, 36.0) + 12.0
+    let _ = s.paper.paragraph(x, y, w, "Finish a chapter here and your AniList updates by itself.", nako.ui.Type { size: 15.0, ink: nako.ui.GREY }, 23.0)
+    s.paper.button(nako.ui.spot(x, foot - 58.0, w, 48.0), nako.ui.Button { label: "Connect AniList", kind: .Main, size: 15.0 }, .Connect)
+    s.paper.button(nako.ui.spot(x, foot, w, 48.0), nako.ui.Button { label: "Not now", size: 15.0 }, .Welcomed)
+}
+
 priv fn State.extensions_page(mut s: State, room: nako.ui.Spot) {
-    s.heading(room, "Extensions")
+    s.heading(room, "Settings")
     if !s.is_fixed { s.paper.button(nako.ui.spot(room.x + room.w - s.pad - 140.0, 16.0, 140.0, 36.0), nako.ui.Button { label: "Add repository" }, .AskRepo) }
     let rest = nako.ui.spot(room.x, 72.0, room.w, room.h - 72.0)
     let have = s.sources()
     let open = [o.clone() for o in s.offers if !have.any({ h => h.id == o.source.id })]
     let tall: f32 = if s.is_narrow() { 60.0 } else { 48.0 }
     let rows = have.len() + open.len() + s.saved.repos.len()
-    let moved = s.scroll.area("extensions", rest, 0.0, rows.to_f32() * tall + 200.0)
+    let moved = s.scroll.area("extensions", rest, 0.0, rows.to_f32() * tall + 320.0)
     s.paper.open(rest)
     let page = nako.ui.Column { at: nako.ui.spot(rest.x + s.pad, rest.y - moved.y, rest.w - s.pad * 2.0, rest.h), gap: 0.0 }
     let head = nako.ui.Type { size: 16.0, face: nako.ui.SEMIBOLD }
-    s.paper.write(page.next(36.0), "Installed", head)
+    if !s.client.is_empty() {
+        s.paper.write(page.next(36.0), "Tracking", head)
+        if s.saved.anilist is .Some(a) { s.line(page.next(tall), "AniList", a.name, .Some((nako.ui.Button { label: "Disconnect", size: 13.0 }, Msg.Disconnect))) }
+        else { s.line(page.next(tall), "AniList", "", .Some((nako.ui.Button { label: "Connect", kind: .Main, size: 13.0 }, Msg.Connect))) }
+        page.skip(20.0)
+    }
+    s.paper.write(page.next(36.0), "Extensions", head)
     for one in have { s.line(page.next(tall), one.name, nanga.core.language(one.lang), if one.code.is_empty() { .None } else { .Some((nako.ui.Button { label: "Remove", size: 13.0 }, Msg.Remove(one.id.clone()))) }) }
     if !open.is_empty() { page.skip(20.0); s.paper.write(page.next(36.0), "Available", head) }
     for o in open {
@@ -183,6 +218,11 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
     }
     let keep = nako.ui.Button { label: if s.is_kept(r.book) { "In library" } else { "Add to library" } }
     s.paper.button(row.next(s.paper.button_width(keep, 20.0)), keep, .Keep)
+    if s.saved.anilist.is_some() && !r.waits && !r.failed {
+        let is_tracked = s.tracked(r.source.id, r.book.id) is .Some(t) && t.media > 0
+        let track = nako.ui.Button { label: "AniList", is_on: is_tracked }
+        s.paper.button(row.next(s.paper.button_width(track, 20.0)), track, .PickEntry)
+    }
     y += head
     if r.waits || r.failed || count == 0 { s.paper.write(nako.ui.spot(room.x + s.pad, y, room.w, 24.0), if r.waits { "Loading chapters" } else if r.failed { "Can't reach ${r.source.name}" } else { "No chapters" }, GREY); return }
     for i in 0..count {
@@ -262,7 +302,7 @@ pub fn State.compose(mut s: State) {
     s.pad = if narrow { 16.0 } else { 24.0 }
     let has_foot = s.has_foot()
     s.paper = nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_still: s.over != .Nothing, is_touch: s.is_touch }
-    if s.reader is .Some(open) && s.reading is .Some(r) { s.reader_page(r.clone(), open.clone()) } else {
+    if s.is_new() { s.welcome_page(full) } else if s.reader is .Some(open) && s.reading is .Some(r) { s.reader_page(r.clone(), open.clone()) } else {
         let side_w = if has_foot { 0.0f32 } else { s.side.width(full.w) }
         let room = nako.ui.spot(side_w, 0.0, full.w - side_w, full.h - if has_foot { 60.0f32 } else { 0.0f32 })
         let from = nako.ui.Spot {}
@@ -274,12 +314,12 @@ pub fn State.compose(mut s: State) {
             let places: [Msg; 4] = [.Go(.Search), .Go(.Library), .Go(.Browse), .Go(.Extensions)]
             let picked: u64 = match s.tab { .Search => 0, .Library => 1, .Browse => 2, .Extensions => 3 }
             let w = std.f32.min(full.w - s.pad * 2.0, 480.0)
-            s.paper.segments(nako.ui.spot((full.w - w) / 2.0, full.h - 50.0, w, 40.0), nako.ui.Segments { label: "Go to", words: ["Search", "Library", "Browse", "Extensions"], picked }, places)
+            s.paper.segments(nako.ui.spot((full.w - w) / 2.0, full.h - 50.0, w, 40.0), nako.ui.Segments { label: "Go to", words: ["Search", "Library", "Browse", "Settings"], picked }, places)
         } else {
             s.paper.sidebar(full, s.side, false, .Side)
             if s.side.has_room() {
                 let w = s.side.open_width(full.w) - 16.0
-                for (i, label, tab) in [(0u64, "Search", Tab.Search), (1, "Library", .Library), (2, "Browse", .Browse), (3, "Extensions", .Extensions)] {
+                for (i, label, tab) in [(0u64, "Search", Tab.Search), (1, "Library", .Library), (2, "Browse", .Browse), (3, "Settings", .Extensions)] {
                     s.paper.nav_item(nako.ui.spot(8.0, 56.0 + i.to_f32() * 40.0, w, 36.0), nako.ui.NavItem { label: label.clone(), is_on: s.tab == tab }, .Go(tab))
                 }
             }
@@ -293,6 +333,19 @@ pub fn State.compose(mut s: State) {
             let own = nako.ui.ListPanel<Msg> { search: .Some(nako.ui.TextField { key: "narrow", label: "Find a source", text: s.narrow.clone(), hint: "Find a source", has_frame: false }) }
             let at = nako.ui.drop_spot(from, full, 280.0, nako.ui.list_height(rows, 36.0), own.head(), 0.0)
             s.paper.list_panel(full, at, own, "sources", rows, nako.ui.ListLook {}, mut s.list, mut s.scroll)
+        }
+        if s.over is .Entries && s.reading is .Some(r) {
+            let found = s.entries ?? []
+            let shown = std.num.min(found.len(), std.num.max(((full.h - 220.0) / 60.0).to_u64(), 1))
+            let body = s.paper.modal(full, nako.ui.Modal { title: "Which one is it on AniList?", body_h: std.num.max(shown, 1).to_f32() * 60.0 + 54.0, width: 460.0 }, .Back)
+            let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
+            if found.is_empty() { s.paper.write(nako.ui.spot(body.x, body.y, body.w, 40.0), if s.entries.is_none() { "Looking" } else { "Nothing with this title" }, GREY) }
+            for i in 0..shown {
+                let e = found[i].clone()
+                let is_now = e.media == now
+                s.line(nako.ui.spot(body.x, body.y + i.to_f32() * 60.0, body.w, 60.0), e.title, if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, .Some((nako.ui.Button { label: if is_now { "Chosen" } else { "Choose" }, kind: if is_now { .Quiet } else { .Main }, size: 13.0, is_off: is_now }, Msg.Track(e.media))))
+            }
+            s.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
         }
         if s.over is .Repo {
             let body = s.paper.modal(full, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)

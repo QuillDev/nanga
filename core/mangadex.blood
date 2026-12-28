@@ -57,7 +57,9 @@ pub fn dex_about(body: [u8]) -> About fails { std.json.Bad } {
         let tags = found
         while tags.next_elem()? is .Some(tag) { if tag.field("attributes")?.field("name")?.opt_str("en")? == .Some("Long Strip") { is_strip = true } }
     }
-    About { strip: .Some(is_strip), author, status: named_status(about.str_or("status", "")?), text: one_line(text) }
+    let anilist: u64 = 0
+    if about.opt_field("links")? is .Some(l) { if l.kind()? is .Object { anilist = std.num.parse_u64(l.opt_str("al")? ?? "") ?? 0 } }
+    About { anilist, strip: .Some(is_strip), author, status: named_status(about.str_or("status", "")?), text: one_line(text) }
 }
 
 pub fn dex_books_url(ids: Vec<str>) -> str {

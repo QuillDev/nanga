@@ -1,0 +1,114 @@
+/// AniList: what to ask it, how to read its answers, and what progress to send. The app talks to it directly.
+namespace nanga.core
+
+pub const ANILIST: str = "https://graphql.anilist.co"
+/// The app's own number at AniList, which isn't a secret. Without one, nothing about AniList shows.
+pub const ANILIST_CLIENT: str = ""
+
+/// A signed in reader. `until` is when the sign-in runs out, in Unix seconds.
+@derive(std.Json)
+pub struct Account { pub token: str, pub name: str = "", pub until: u64 = 0 }
+
+/// The AniList entry a book is. `media` 0 means the reader chose not to track it. `sent` is the last chapter AniList has.
+@derive(std.Json)
+pub struct Tracked { pub source: str, pub book: str, pub media: u64, pub title: str = "", pub sent: u64 = 0 }
+
+/// An AniList entry that could be a book.
+pub struct Entry { pub media: u64, pub title: str, pub also: Vec<str> = [], pub chapters: u64 = 0, pub cover: str = "" }
+
+/// What AniList has for one entry on the reader's list.
+pub struct Listed { pub status: str = "", pub progress: u64 = 0, pub chapters: u64 = 0 }
+
+/// What to change on the reader's list.
+@derive(Eq)
+pub struct Update { pub progress: u64, pub status: str }
+
+pub fn sign_in_url(client: str) -> str { "https://anilist.co/api/v2/oauth/authorize?client_id=$client&response_type=token" }
+
+/// Reads the link AniList sends the reader back with, `nanga://anilist#access_token=...`.
+pub fn signed_in(link: str, now: u64) -> Option<Account> {
+    if !link.starts_with("nanga://anilist") { return .None }
+    let at = (try link.find("#")).ok()?
+    let account = Account { token: "" }
+    let tail: str = link[at + 1..].clone()
+    for part in tail.split("&") {
+        if part.starts_with("access_token=") { account.token = part[13..].clone() }
+        if part.starts_with("expires_in=") { account.until = std.u64.saturating_add(now, std.num.parse_u64(part[11..]) ?? 0) }
+    }
+    // The token goes in a header, so it can hold nothing but what a token is made of.
+    if account.token.len() < 20 || account.token.len() > 8192 { return .None }
+    for c in std.bytes.of_str(account.token) { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') { return .None } }
+    .Some(account)
+}
+
+/// A chapter's whole number, from its source or its title. `10.5` counts as 10. None for a oneshot or an extra.
+pub fn chapter_number(c: Chapter) -> Option<u64> {
+    if !c.number.is_empty() { return whole(c.number, 0) }
+    let low = std.text.ascii_lower_str(c.title)
+    for word in ["chapter", "episode", "ch.", "ep.", "ch ", "ep "] {
+        if (try low.find(word)).ok() is .Some(at) {
+            let from = at + word.len()
+            while from < low.len() && (low.byte(from) == ' ' || low.byte(from) == '.') { from += 1 }
+            if whole(low, from) is .Some(n) { return .Some(n) }
+        }
+    }
+    whole(low, 0)
+}
+priv fn whole(text: str, from: u64) -> Option<u64> {
+    let end = from
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    if end == from || end - from > 6 { return .None }
+    (try std.num.parse_u64(text[from..end])).ok()
+}
+
+/// What to send after reading up to `read_to`, or none when AniList is already there. Progress only goes up.
+pub fn update_for(read_to: u64, now: Listed) -> Option<Update> {
+    if read_to == 0 { return .None }
+    let to = if now.chapters > 0 { std.num.min(read_to, now.chapters) } else { read_to }
+    if to <= now.progress { return .None }
+    // A reader going through a finished book again keeps that status.
+    let status = if now.status == "REPEATING" && to != now.chapters { "REPEATING" } else if now.chapters > 0 && to == now.chapters { "COMPLETED" } else { "CURRENT" }
+    .Some(Update { progress: to, status })
+}
+
+priv fn asks(query: str, variables: str) -> str { "{\"query\":${std.json.encode(query)},\"variables\":$variables}" }
+pub fn viewer_ask() -> str { asks("query { Viewer { id name } }", "{}") }
+pub fn search_ask(title: str) -> str { asks("query ($$s: String) { Page(perPage: 10) { media(search: $$s, type: MANGA, format_not: NOVEL) { id chapters title { romaji english native } synonyms coverImage { large } } } }", "{\"s\":${std.json.encode(title)}}") }
+pub fn listed_ask(media: u64) -> str { asks("query ($$id: Int) { Media(id: $$id, type: MANGA) { chapters mediaListEntry { status progress } } }", "{\"id\":$media}") }
+pub fn save_ask(media: u64, to: Update) -> str { asks("mutation ($$id: Int, $$p: Int, $$s: MediaListStatus) { SaveMediaListEntry(mediaId: $$id, progress: $$p, status: $$s) { progress } }", "{\"id\":$media,\"p\":${to.progress},\"s\":${std.json.encode(to.status)}}") }
+
+priv fn data(body: str) -> Option<std.json.Value> { let d = part((try std.json.Value.parse(body)).ok()?, "data"); if d.is_object() { .Some(d) } else { .None } }
+
+pub fn viewer_name(body: str) -> Option<str> { let n = word(part(data(body)?, "Viewer"), "name"); if n.is_empty() { .None } else { .Some(n) } }
+
+pub fn entries(body: str) -> Option<Vec<Entry>> {
+    let out: Vec<Entry> = []
+    for m in items(part(part(data(body)?, "Page"), "media")) {
+        let media = part(m, "id").as_u64() ?? continue
+        let names = [n.clone() for n in [word(part(m, "title"), "english"), word(part(m, "title"), "romaji"), word(part(m, "title"), "native")] if !n.is_empty()]
+        for one in items(part(m, "synonyms")) { if one.as_str() is .Some(n) { names.push(n.clone()) } }
+        if names.is_empty() { continue }
+        out.push(Entry { media, title: names[0].clone(), also: names, chapters: part(m, "chapters").as_u64() ?? 0, cover: word(part(m, "coverImage"), "large") })
+    }
+    .Some(out)
+}
+
+pub fn listed(body: str) -> Option<Listed> {
+    let m = part(data(body)?, "Media")
+    if !m.is_object() { return .None }
+    let own = part(m, "mediaListEntry")
+    .Some(Listed { status: word(own, "status"), progress: part(own, "progress").as_u64() ?? 0, chapters: part(m, "chapters").as_u64() ?? 0 })
+}
+
+pub fn saved_to(body: str) -> Option<u64> { part(part(data(body)?, "SaveMediaListEntry"), "progress").as_u64() }
+
+/// Letters and digits only, so punctuation and case don't matter.
+priv fn plain(text: str) -> str { let out = ""; for c in text.lower().chars() { if c > 127 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_char(mut out, c) } }; out }
+
+/// The one entry with exactly this title. None when there are none or several, so the reader picks.
+pub fn sure_match(title: str, found: Vec<Entry>) -> Option<Entry> {
+    let want = plain(title)
+    if want.is_empty() { return .None }
+    let same = [e.clone() for e in found if e.also.any({ n => plain(n) == want })]
+    if same.len() == 1 { .Some(same[0].clone()) } else { .None }
+}

@@ -10,7 +10,14 @@ pub enum Ask {
     Picture { link: nanga.core.Link, is_cover: bool },
     Index { repo: str },
     Install(nanga.core.Offer),
+    SignIn(nanga.core.Account),
+    /// The AniList entries a book could be.
+    Match { source: str, book: str, title: str },
+    /// Tells AniList how far a book is read.
+    Sync { token: str, source: str, book: str, media: u64, read_to: u64 },
 }
+
+pub enum Synced { Sent, SignedOut, Failed }
 
 /// `.None` when it couldn't be read.
 pub enum News {
@@ -20,6 +27,9 @@ pub enum News {
     Picture { url: str, got: Option<image.Image> },
     Index { repo: str, got: Option<Vec<nanga.core.Offer>> },
     Installed { name: str, got: Option<nanga.core.Source> },
+    SignedIn(Option<nanga.core.Account>),
+    Matched { source: str, book: str, got: Option<Vec<nanga.core.Entry>> },
+    Synced { source: str, book: str, read_to: u64, how: Synced },
 }
 
 pub bundle Web = { nanga.engine.Online, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
@@ -127,6 +137,27 @@ priv fn install(program: str, offer: nanga.core.Offer) -> Option<nanga.core.Sour
     .Some(source)
 }
 
+priv enum Told { Body(str), SignedOut, Failed }
+
+priv fn anilist(token: str, body: str) -> Told needs { nanga.engine.Online } {
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("Accept", "application/json"), ("User-Agent", "nanga/0.2")]
+    if !token.is_empty() { headers.push(("Authorization", "Bearer $token")) }
+    let jar = nanga.engine.Jar.new()
+    let ask = nanga.engine.Ask { method: "POST", url: nanga.core.ANILIST.clone(), headers, body: .Str(body.clone()), follow: false, timeout_ms: 30_000, most: 4_194_304 }
+    let got = (try nanga.engine.ask_web(ask, mut jar, nanga.engine.Site { program: "" })).ok() ?? return .Failed
+    let text = std.text.from_utf8_lossy(got.body)
+    if got.status == 200 { return .Body(text) }
+    // An old or revoked token is a 400 here, not always a 401.
+    if got.status == 401 || (got.status == 400 && text.contains("Invalid token")) { .SignedOut } else { .Failed }
+}
+
+/// Reads what AniList has first, so progress never goes back.
+priv fn sync(token: str, media: u64, read_to: u64) -> Synced needs { nanga.engine.Online } {
+    let now = match anilist(token, nanga.core.listed_ask(media)) { .Body(b) => nanga.core.listed(b) ?? return .Failed, .SignedOut => return .SignedOut, .Failed => return .Failed }
+    let to = nanga.core.update_for(read_to, now) ?? return .Sent
+    match anilist(token, nanga.core.save_ask(media, to)) { .Body(b) => if nanga.core.saved_to(b) is .Some(_) { .Sent } else { .Failed }, .SignedOut => .SignedOut, .Failed => .Failed }
+}
+
 /// `program` is what runs an extension.
 pub fn answer_one(program: str, ask: Ask) -> News needs { Web } {
     match ask {
@@ -135,6 +166,9 @@ pub fn answer_one(program: str, ask: Ask) -> News needs { Web } {
         .Pages { turn, source, chapter } => News.Pages { turn, got: pages(program, source, chapter) },
         .Picture { link, is_cover } => News.Picture { url: link.url.clone(), got: picture(link, is_cover) },
         .Index { repo } => News.Index { repo: repo.clone(), got: index(repo) },
+        .SignIn(account) => News.SignedIn(match anilist(account.token, nanga.core.viewer_ask()) { .Body(b) => if nanga.core.viewer_name(b) is .Some(name) { .Some(nanga.core.Account { name, ..account.clone() }) } else { .None }, _ => .None }),
+        .Match { source, book, title } => News.Matched { source: source.clone(), book: book.clone(), got: match anilist("", nanga.core.search_ask(title)) { .Body(b) => nanga.core.entries(b), _ => .None } },
+        .Sync { token, source, book, media, read_to } => News.Synced { source: source.clone(), book: book.clone(), read_to, how: sync(token, media, read_to) },
         .Install(offer) => News.Installed { name: offer.source.name.clone(), got: install(program, offer) },
     }
 }
