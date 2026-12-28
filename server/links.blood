@@ -1,0 +1,37 @@
+/// Picture links the page may use. Each is signed, so the server only fetches what a source gave.
+namespace nanga.server
+
+priv fn mark(key: str, body: str) -> str {
+    let sum = std.crypto.hmac_sha256(std.bytes.of_str(key), std.bytes.of_str(body))
+    std.enc.base64_str(sum, .UrlNoPad)
+}
+
+pub fn signed(key: str, link: nanga.core.Link) -> nanga.core.Link {
+    let body = std.enc.base64_str(std.bytes.of_str(std.json.encode(link)), .UrlNoPad)
+    nanga.core.Link { url: "/p/$body.${mark(key, body)}" }
+}
+
+pub fn opened(key: str, token: str) -> Option<nanga.core.Link> {
+    let parts = token.split(".")
+    if parts.len() != 2 || !std.crypto.ct_eq(std.bytes.of_str(mark(key, parts[0])), std.bytes.of_str(parts[1])) { return .None }
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(parts[0]), .UrlNoPad)).ok()?
+    (try std.json.decode<nanga.core.Link>(std.text.from_utf8_lossy(bytes))).ok()
+}
+
+/// The kind of picture these bytes are. Anything else must not be served from this address.
+pub fn picture_kind(b: [u8]) -> Option<str> {
+    if b.len() < 12 { return .None }
+    if b[0] == 0xff && b[1] == 0xd8 { return .Some("image/jpeg") }
+    if b[0..4] == b"\x89PNG" { return .Some("image/png") }
+    if b[0..4] == b"GIF8" { return .Some("image/gif") }
+    if b[0..4] == b"RIFF" && b[8..12] == b"WEBP" { return .Some("image/webp") }
+    if b[4..12] == b"ftypavif" { return .Some("image/avif") }
+    .None
+}
+
+test "only a link the server signed opens" {
+    let link = nanga.core.Link { url: "https://a.example/1.jpg", headers: [nanga.core.Header { name: "Referer", value: "https://a.example/" }] }
+    let token = signed("one", link).url[3..].clone()
+    assert opened("one", token) is .Some(l) && l.url == link.url && l.headers[0].value == "https://a.example/"
+    assert opened("two", token).is_none() && opened("one", "x$token").is_none() && opened("one", "").is_none()
+}

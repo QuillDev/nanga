@@ -1,0 +1,73 @@
+/// The page's half is `site/app.js`: it does the asking and keeps the library.
+namespace nanga.web
+
+extern service Browser {
+    fn ask(question: [u8]) = "nanga_ask";
+    fn picture(url: [u8], is_cover: u32) = "nanga_picture";
+    fn save(library: [u8]) = "nanga_save";
+}
+
+priv struct Page { runner: ui.app.Runner<ui.app.Main, nanga.desktop.Msg>, state: nanga.desktop.State, heard: Vec<nanga.desktop.News> = [] }
+
+/// `sources` are the server's extensions and `library` what `nanga_save` was last given.
+@export("native_open")
+pub fn open(w: f32, h: f32, is_touch: u32, sources: [u8], library: [u8]) -> u64 {
+    provide { nako.native.Window } {
+        let saved = (try std.json.decode<nanga.core.Saved>(std.text.from_utf8_lossy(library))).ok() ?? nanga.core.Saved {}
+        saved.sources = (try std.json.decode<Vec<nanga.core.Source>>(std.text.from_utf8_lossy(sources))).ok() ?? []
+        saved.repos = []
+        let s = nanga.desktop.State { text: nako.native.text_sizes(), window: nako.ui.spot(0.0, 0.0, w, h), saved, is_touch: is_touch != 0, is_fixed: true }
+        if !s.is_touch { s.wants = "Search every source" }
+        if !s.saved.library.is_empty() { s.tab = .Library }
+        let runner = ui.app.Runner.open<ui.app.Main, nanga.desktop.Msg>()
+        runner.set_idle_wait_ms(30)
+        std.hot.box_new(Page { runner: move runner, state: move s })
+    }
+}
+
+/// Takes the server's answer to a question.
+@export("nanga_hear")
+pub fn hear(id: u64, reply: [u8]) {
+    let r = (try std.json.decode<nanga.core.Reply>(std.text.from_utf8_lossy(reply))).ok() ?? return
+    let news = match r.kind {
+        "books" => nanga.desktop.News.Books { turn: r.turn, source: r.source.clone(), got: r.books.clone() }
+        "about" => nanga.desktop.News.About { turn: r.turn, got: r.about.clone() }
+        "pages" => nanga.desktop.News.Pages { turn: r.turn, got: r.pages.clone() }
+        _ => return
+    }
+    std.hot.with_box_mut<Page, ()>(id) { mut page => page.heard.push(news.clone()) }
+}
+
+/// A picture's pixels, or none when it couldn't be loaded.
+@export("nanga_shown")
+pub fn shown(id: u64, url: [u8], pixels: [u8], w: u32, h: u32) {
+    let got: Option<image.Image> = if w > 0 && h > 0 && pixels.len() == w.to_u64() * h.to_u64() * 4 { .Some(image.Image { w, h, pixels: pixels.to_vec() }) } else { .None }
+    let news = nanga.desktop.News.Picture { url: std.text.from_utf8_lossy(url), got }
+    std.hot.with_box_mut<Page, ()>(id) { mut page => page.heard.push(news.clone()) }
+}
+
+priv fn send(ask: nanga.desktop.Ask) needs { Browser } {
+    let q = match ask {
+        .Books { turn, source, query, page } => nanga.core.Question { kind: "books", turn, source: source.id.clone(), query: query.clone(), page }
+        .About { turn, source, book } => nanga.core.Question { kind: "about", turn, source: source.id.clone(), book: book.clone() }
+        .Pages { turn, source, chapter } => nanga.core.Question { kind: "pages", turn, source: source.id.clone(), chapter: chapter.clone() }
+        .Picture { link, is_cover } => { Browser.picture(std.bytes.of_str(link.url), if is_cover { 1 } else { 0 }); return }
+        _ => return
+    }
+    Browser.ask(std.bytes.of_str(std.json.encode(q)))
+}
+
+@export("native_turn")
+pub fn turn(id: u64) -> u32 {
+    provide { nako.native.Window, nanga.desktop.Phone.Absent, Browser } {
+        let page = std.hot.box_take<Page>(id)
+        let heard = std.mem.replace(mut page.heard, [])
+        heard.reverse()
+        let now = ui.WindowHost.now_ns()
+        let ended = page.state.step(mut page.runner, { => now }, { => (try heard.pop()).ok() })
+        for ask in std.mem.replace(mut page.state.asks, []) { send(ask) }
+        if std.mem.replace(mut page.state.is_changed, false) { Browser.save(std.bytes.of_str(std.json.encode(page.state.saved))) }
+        std.hot.box_put<Page>(id, move page)
+        if ended.is_some() { 0 } else { 1 }
+    }
+}

@@ -1,7 +1,7 @@
 /// A manga reader. Windows, drawing and https come from the pinned nako-native.
 Workspace {
     members: [
-        "core", "engine", "quickjs", "desktop", "android/blood",
+        "core", "engine", "quickjs", "desktop", "web", "server", "android/blood",
         "nako-native/native", "nako-native/desktop", "nako-native/platform", "nako-native/tls", "nako-native/linux-host", "nako-native/mac-host", "nako-native/android-host", "nako-native/android-view",
         "nako-native/ui/kit/*", "nako-native/ui/ui",
         "nako-native/window/*",

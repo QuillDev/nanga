@@ -1,0 +1,145 @@
+namespace nanga.server
+
+priv struct Shared { key: str, sources: Vec<nanga.core.Source>, files: Map<str, Vec<u8>>, denied: Vec<str> }
+
+priv const MOST_ASKS: u64 = 300
+priv const TYPES: [(str, str); 5] = [(".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8")]
+
+/// Keeps sources away from this machine's own public address, where some services trust local callers.
+layer Elsewhere(denied: Vec<str>): http.HostLookup needs { http.HostLookup } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let found = http.HostLookup.resolve(host)?
+        if found.any({ a => denied.contains(a) }) { fail http.FetchError.NoAddress { host: host.clone() } }
+        found
+    }
+}
+
+priv fn asked(all: Shared, body: [u8]) -> http.Response needs { nanga.desktop.Web } {
+    let q = (try std.json.decode<nanga.core.Question>(std.text.from_utf8_lossy(body))).ok() ?? return http.Response.status(400)
+    if q.query.len() > 200 || q.book.len() > 1000 || q.chapter.id.len() > 1000 || q.page == 0 || q.page > 1000 { return http.Response.status(400) }
+    let own: Option<nanga.core.Source> = .None
+    for one in all.sources { if one.id == q.source { own = .Some(one.clone()) } }
+    let source = own ?? return http.Response.status(404)
+    let ask = match q.kind {
+        "books" => nanga.desktop.Ask.Books { turn: q.turn, source, query: q.query.clone(), page: q.page }
+        "about" => nanga.desktop.Ask.About { turn: q.turn, source, book: q.book.clone() }
+        "pages" => nanga.desktop.Ask.Pages { turn: q.turn, source, chapter: q.chapter.clone() }
+        _ => return http.Response.status(400)
+    }
+    let reply = nanga.core.Reply { kind: q.kind.clone(), turn: q.turn, source: q.source.clone() }
+    match nanga.desktop.answer_one("/proc/self/exe", ask) {
+        .Books { got, .. } => if got is .Some(g) {
+            let shelf = g.clone()
+            for b in mut shelf.books { if !b.cover.url.is_empty() { b.cover = signed(all.key, b.cover) } }
+            reply.books = .Some(shelf)
+        }
+        .About { got, .. } => reply.about = got.clone()
+        .Pages { got, .. } => if got is .Some(list) { reply.pages = .Some([signed(all.key, l) for l in list]) }
+        _ => ()
+    }
+    http.Response.json(200, reply)
+}
+
+priv fn pictured(all: Shared, token: str) -> http.Response needs { nanga.desktop.Web } {
+    let link = opened(all.key, token) ?? return http.Response.status(404)
+    let bytes = nanga.desktop.fetch(link) ?? return http.Response.status(502)
+    let kind = picture_kind(bytes) ?? return http.Response.status(502)
+    http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "public, max-age=604800, immutable")
+}
+
+layer Slow(all: Shared): http.WorkerHandler needs { nanga.desktop.Web } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        provide { Elsewhere(all.denied.clone()) } {
+            http.Outcome.Reply(if meta.route_id == 1 { asked(all, req.body_bytes()) } else { pictured(all, req.param(0) ?? "") })
+        }
+    }
+}
+
+layer Site(all: Shared, seen: std.sync.Shared<std.sync.Mutex<(u64, Map<str, u64>)>>): http.Exchange needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Post, "/ask", 1, .Worker { max_bytes: .Some(16_384) })?
+        b.add_with_plan(.Get, "/p/{token}", 2, .Worker {})?
+        b.add_with_plan(.Get, "/", 3, .Discard)?
+        b.add_with_plan(.Get, "/{file}", 4, .Discard)?
+    }
+    /// Each visitor gets so many questions a minute. Pictures don't count, since only signed ones are fetched.
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if meta.route_id != 1 { return .Proceed }
+        let who = req.header("x-forwarded-for") ?? ""
+        let minute = std.sys.Clock.now() / 60_000_000_000
+        let count = seen.with_mutex { mut s =>
+            if s.0 != minute { s.0 = minute; s.1 = Map.new() }
+            let n = (s.1.lookup(who) ?? 0) + 1
+            s.1.insert(who.clone(), n)
+            n
+        }
+        if count > MOST_ASKS { .Reply(http.Response.status(429)) } else { .Proceed }
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let name = match meta.route_id { 3 => "index.html", 4 => req.param(0) ?? "", _ => "" }
+        let bytes = all.files.lookup(name) ?? return .Reply(http.Response.status(404))
+        let kind = "application/octet-stream"
+        for t in TYPES { if name.ends_with(t.0) { kind = t.1.clone() } }
+        .Reply(http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "no-cache"))
+    }
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        for h in [("X-Content-Type-Options", "nosniff"), ("X-Robots-Tag", "noindex, nofollow"), ("Referrer-Policy", "no-referrer")] {
+            if (try http.ResponseHead.with_header(head.clone(), h.0, h.1)) is .Ok(more) { head = more }
+        }
+    }
+}
+
+/// The page's files, and the extensions that come with the reader.
+priv fn load(site: str, extensions: str, key: str, denied: Vec<str>) -> Shared needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let files: Map<str, Vec<u8>> = Map.new()
+    for f in std.sys.Fs.list(site)? { files.insert(f.name.clone(), std.sys.Fs.read(std.path.join(site, f.name))?) }
+    let repo = "https://raw.githubusercontent.com/QuillDev/nanga/main/extensions/index.json"
+    let added: Vec<nanga.core.Source> = []
+    for o in nanga.core.read_index(std.sys.Fs.read_text(std.path.join(extensions, "index.json"))?, repo) ?? [] {
+        let name = o.code_url[(o.code_url.rfind("/") ?? 0) + 1..].clone()
+        added.push(nanga.core.Source { code: std.sys.Fs.read_text(std.path.join(extensions, name))?, ..o.source.clone() })
+    }
+    // The page shows them but never runs them.
+    files.insert("sources.json", std.bytes.of_str(std.json.encode([nanga.core.Source { code: "server", info: "", ..s.clone() } for s in added])))
+    let sources = nanga.core.built_in()
+    for s in added { sources.push(s.clone()) }
+    Shared { key: key.clone(), sources, files, denied: denied.clone() }
+}
+
+priv fn serve(port: u16, all: Shared) -> u8 needs { nanga.desktop.Web, std.sys.Signals } {
+    try {
+        let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: 96, retry_after_secs: .Some(1) }, workers: 24, max_response_bytes: 33_554_432 })?
+        defer pool.release()
+        let seen = std.sync.Shared.new_mutex<(u64, Map<str, u64>)>((0, Map.new()))
+        defer std.sync.Shared.release_mutex(move seen)
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        provide { http.SseHub.None, Slow(all.clone()) } {
+            scope {
+                let crew = fork { pool.run() }
+                let ended: Option<()> = try {
+                    provide { Site(all.clone(), seen), http.WorkerLane.FromPool(pool), http.Ticker.None, http.PipeLane.None } {
+                        let (server, handle) = http.BoundServer.bind(http.ServerConfig { port })?
+                        defer handle.release()
+                        http.BoundServer.run_on_signals(move server, signals)?
+                    }
+                }
+                pool.close()
+                crew.join_ok()
+                if ended.is_some() { 0 } else { 1 }
+            }
+        }
+    } catch { _ => { std.sys.Stdio.eprintln("nanga couldn't start its server"); 1 } }
+}
+
+pub fn main() -> u8 {
+    let how = provide { std.sys.Host } { std.os.args() }
+    if how.get_cloned(0) == .Some("plugin") { return provide { nako_quickjs.C } { nanga.engine.plugin_main(how.get_cloned(1) ?? "") } }
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
+        let key = std.sys.Env.var("NANGA_KEY") ?? ""
+        if key.len() < 32 || how.len() != 3 { std.sys.Stdio.eprintln("usage: NANGA_KEY=<32 or more characters> nanga-server PORT SITE_DIR EXTENSIONS_DIR"); return 2 }
+        let denied = [a.trim().clone() for a in (std.sys.Env.var("NANGA_DENY") ?? "").split(",") if !a.trim().is_empty()]
+        let all = try { load(how[1], how[2], key, denied)? } catch { _ => { std.sys.Stdio.eprintln("nanga couldn't read its files"); return 1 } }
+        serve((std.num.parse_u64(how[0]) ?? 0).to_u16(), all)
+    }
+}

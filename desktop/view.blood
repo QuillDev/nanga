@@ -118,7 +118,7 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
 
 priv fn State.extensions_page(mut s: State, room: nako.ui.Spot) {
     s.heading(room, "Extensions")
-    s.paper.button(nako.ui.spot(room.x + room.w - s.pad - 140.0, 16.0, 140.0, 36.0), nako.ui.Button { label: "Add repository" }, .AskRepo)
+    if !s.is_fixed { s.paper.button(nako.ui.spot(room.x + room.w - s.pad - 140.0, 16.0, 140.0, 36.0), nako.ui.Button { label: "Add repository" }, .AskRepo) }
     let rest = nako.ui.spot(room.x, 72.0, room.w, room.h - 72.0)
     let have = s.sources()
     let open = [o.clone() for o in s.offers if !have.any({ h => h.id == o.source.id })]

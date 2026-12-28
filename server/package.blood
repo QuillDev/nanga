@@ -1,0 +1,13 @@
+/// Serves the reader's page and asks the sources for it, since browsers can't read most of them.
+Package {
+    name: "nanga.server"
+    entry: "nanga.server.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "nanga.core" }
+        Dep { name: "nanga.desktop", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "nanga.engine", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "nako_quickjs", allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

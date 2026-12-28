@@ -1,0 +1,14 @@
+/// The reader in a browser tab.
+Package {
+    name: "nanga.web"
+    ffi: Ffi { symbols: ["native_open", "native_turn", "nanga_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+    deps: [
+        Dep { name: "nanga.core" }
+        Dep { name: "nanga.desktop", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "nako.ui", allow_ffi: true }
+        Dep { name: "nako.native", allow_ffi: true }
+    ]
+}

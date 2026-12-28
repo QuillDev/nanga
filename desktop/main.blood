@@ -43,50 +43,55 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_idle_wait_ms(30)
-    let busy: u64 = 0
     loop {
-        if s.is_dirty { s.compose(); r.invalidate_all() }
-        let going = r.next(mut s,
-            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 340.0, h: 400.0 }) } }) },
-            { _id, s, mut v => draw(s, mut v) },
-            { _id, mut s, move msg, mut _c => { s.on(msg); if msg is .Typed { .. } { s.compose(); s.is_dirty = true } } })
-        if !going { return 0 }
-        if !r.is_open(ui.app.MAIN) { return 2 }
-        s.now = std.perf.now_ns()
-        s.hear_phone()
-        s.slide_on()
-        if r.find_slot(ui.app.MAIN) is .Some(slot) {
-            if move r.take_slot(slot) is .Some(lw) {
-                defer r.restore_slot(slot, move lw)
-                let size = lw.session.scene.vp()
-                if size.w > 0.0 && (size.w != s.window.w || size.h != s.window.h) { s.window = nako.ui.spot(0.0, 0.0, size.w, size.h); s.is_dirty = true }
-                let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
-                if x != s.pointer_x || y != s.pointer_y { s.pointer_x = x; s.pointer_y = y; s.list.has_moved = true; if s.paper.follows_pointer { s.is_dirty = true } }
-                if !s.wants.is_empty() && labelled(lw.session.scene, s.wants) is .Some(id) {
-                    s.wants = ""
-                    let _ = lw.session.scene.eph.focus_to(id)
-                    lw.session.invalidate()
-                }
-                s.focused(focused_label(lw.session.scene))
-                s.drop_pictures(mut lw.sh)
-                while news.try_recv() is .Ok(n) { if n is .Picture { url, got } { busy -= 1; s.take_picture(mut lw.sh, url, got) } else { s.hear(n) } }
-            }
-        }
-        if s.side.tick(s.now, false) || s.side.is_sliding() { s.is_dirty = true }
-        s.search_soon()
+        if s.step(mut r, { => std.perf.now_ns() }, { => news.try_recv().ok() }) is .Some(code) { return code }
         for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
-        for n in s.needs {
-            if busy >= MOST_PICTURES { break }
-            if s.pictures.contains(n.link.url) { continue }
-            s.pictures.insert(n.link.url.clone(), Picture { is_cover: n.is_cover })
-            busy += 1
-            let _ = asks.send(.Picture { link: n.link.clone(), is_cover: n.is_cover })
-        }
         if std.mem.replace(mut s.is_changed, false) {
             let kept: bool = try { std.sys.Fs.make_dir_all(folder())?; std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(s.saved)))?; true } catch { _ => false }
             if !kept { s.toast = "Can't save your library"; s.is_dirty = true }
         }
     }
+}
+
+/// One turn of the window. Afterwards `asks` holds what to look up. Gives the exit code once it closes.
+pub fn State.step(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, clock: () -> u64 from { clock }, news: () -> Option<News> from { news }) -> Option<u8> needs { ui.WindowHost, Phone } {
+    if s.is_dirty { s.compose(); r.invalidate_all() }
+    let going = r.next(mut s,
+        { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 340.0, h: 400.0 }) } }) },
+        { _id, s, mut v => draw(s, mut v) },
+        { _id, mut s, move msg, mut _c => { s.on(msg); if msg is .Typed { .. } { s.compose(); s.is_dirty = true } } })
+    if !going { return .Some(0) }
+    if !r.is_open(ui.app.MAIN) { return .Some(2) }
+    s.now = clock()
+    s.hear_phone()
+    s.slide_on()
+    if r.find_slot(ui.app.MAIN) is .Some(slot) {
+        if move r.take_slot(slot) is .Some(lw) {
+            defer r.restore_slot(slot, move lw)
+            let size = lw.session.scene.vp()
+            if size.w > 0.0 && (size.w != s.window.w || size.h != s.window.h) { s.window = nako.ui.spot(0.0, 0.0, size.w, size.h); s.is_dirty = true }
+            let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
+            if x != s.pointer_x || y != s.pointer_y { s.pointer_x = x; s.pointer_y = y; s.list.has_moved = true; if s.paper.follows_pointer { s.is_dirty = true } }
+            if !s.wants.is_empty() && labelled(lw.session.scene, s.wants) is .Some(id) {
+                s.wants = ""
+                let _ = lw.session.scene.eph.focus_to(id)
+                lw.session.invalidate()
+            }
+            s.focused(focused_label(lw.session.scene))
+            s.drop_pictures(mut lw.sh)
+            while news() is .Some(n) { if n is .Picture { url, got } { s.loading -= 1; s.take_picture(mut lw.sh, url, got) } else { s.hear(n) } }
+        }
+    }
+    if s.side.tick(s.now, false) || s.side.is_sliding() { s.is_dirty = true }
+    s.search_soon()
+    for n in s.needs {
+        if s.loading >= MOST_PICTURES { break }
+        if s.pictures.contains(n.link.url) { continue }
+        s.pictures.insert(n.link.url.clone(), Picture { is_cover: n.is_cover })
+        s.loading += 1
+        s.asks.push(.Picture { link: n.link.clone(), is_cover: n.is_cover })
+    }
+    .None
 }
 
 pub fn start() -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs, Web } {
