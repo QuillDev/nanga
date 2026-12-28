@@ -47,6 +47,12 @@ pub struct State {
     /// The label of a field to put the keyboard in once it shows.
     pub wants: str = ""
     pub toast: str = ""
+    /// Used with fingers.
+    pub is_touch: bool = false
+    /// How far sideways a swipe has moved the page.
+    pub drag: f32 = 0.0
+    pub glide: Option<Glide> = .None
+    pub pad: f32 = 24.0
 
     pub saved: nanga.core.Saved = nanga.core.Saved {}
     pub is_changed: bool = false
@@ -70,6 +76,9 @@ pub struct State {
     pub needs: Vec<Need> = []
     pub asks: Vec<Ask> = []
 }
+
+/// Too narrow for a sidebar.
+pub fn State.is_narrow(s: State) -> bool { s.window.w < 600.0 }
 
 pub fn State.sources(s: State) -> Vec<nanga.core.Source> { let all = nanga.core.built_in(); for one in s.saved.sources { all.push(one.clone()) }; all }
 pub fn State.source(s: State, id: str) -> Option<nanga.core.Source> { for one in s.sources() { if one.id == id { return .Some(one.clone()) } }; .None }
@@ -118,7 +127,7 @@ pub fn State.search_soon(mut s: State) {
 
 pub fn State.go(mut s: State, tab: Tab) {
     s.tab = tab
-    if tab is .Search { s.wants = "Search every source" }
+    if tab is .Search && !s.is_touch { s.wants = "Search every source" }
     s.reading = .None
     s.reader = .None
     if tab is .Browse && s.browse.books.is_empty() { let id = s.browse.source.clone(); s.show_source(id) }
@@ -213,7 +222,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
         },
         .Back => if s.over != .Nothing { s.over = .Nothing } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
-        .PickList => { s.over = .Sources; s.narrow = ""; s.list.seeks = true; s.wants = "Find a source" },
+        .PickList => { s.over = .Sources; s.narrow = ""; s.list.seeks = true; if !s.is_touch { s.wants = "Find a source" } },
         .Pick(id) => { s.over = .Nothing; s.source_query = ""; s.show_source(id) },
         .SeeAll(id) => { s.tab = .Browse; s.source_query = s.query.clone(); s.show_source(id) },
         .Open(book) => if s.source(book.source) is .Some(source) {

@@ -31,25 +31,22 @@ priv const PAGE_W: u32 = 1600
 /// The tallest picture every graphics card takes.
 priv const MOST_H: f64 = 8192.0
 
-/// This app again, which is what runs an extension.
-priv fn site() -> nanga.engine.Site { nanga.engine.Site { program: "/proc/self/exe" } }
-
 priv fn fetch(link: nanga.core.Link) -> Option<Vec<u8>> needs { nanga.engine.Online } {
     let headers: Vec<(str, str)> = [(h.name.clone(), h.value.clone()) for h in link.headers]
     if headers.is_empty() { headers.push(("User-Agent", "nanga/0.2")) }
     let jar = nanga.engine.Jar.new()
-    let got = (try nanga.engine.ask_web(nanga.engine.simple_ask(link.url, headers, 30_000, MOST_BYTES), mut jar, site())).ok()?
+    let got = (try nanga.engine.ask_web(nanga.engine.simple_ask(link.url, headers, 30_000, MOST_BYTES), mut jar, nanga.engine.Site { program: "" })).ok()?
     if got.status == 200 { .Some(got.body.clone()) } else { .None }
 }
 priv fn page_at(url: str) -> Option<Vec<u8>> needs { nanga.engine.Online } { fetch(nanga.core.Link { url: url.clone() }) }
 
 /// Runs `call` in an extension. Its site's own address goes along as the referer, which many want to see.
-priv fn extension(source: nanga.core.Source, call: str) -> Option<std.json.Value> needs { Web } {
+priv fn extension(program: str, source: nanga.core.Source, call: str) -> Option<std.json.Value> needs { Web } {
     let code = "(async () => { let h = {}; try { h = extention.getHeaders(__source.baseUrl) ?? {}; } catch {} return { of: await extention.$call, headers: { Referer: __source.baseUrl + \"/\", ...h } }; })()"
-    (try nanga.engine.run_source(nanga.engine.Plugin { name: source.name.clone(), info: source.info.clone(), code: source.code.clone() }, code, call, site())).ok()
+    (try nanga.engine.run_source(nanga.engine.Plugin { name: source.name.clone(), info: source.info.clone(), code: source.code.clone() }, code, call, nanga.engine.Site { program: program.clone() })).ok()
 }
 
-priv fn books(source: nanga.core.Source, query: str, page: u64) -> Option<nanga.core.Shelf> needs { Web } {
+priv fn books(program: str, source: nanga.core.Source, query: str, page: u64) -> Option<nanga.core.Shelf> needs { Web } {
     if source.id == nanga.core.PEPPER {
         let all = nanga.core.pepper_books()
         return .Some(nanga.core.Shelf { books: if nako.ui.match_score(query, all[0].title, "") > 0.0 { all } else { [] } })
@@ -66,16 +63,16 @@ priv fn books(source: nanga.core.Source, query: str, page: u64) -> Option<nanga.
         let list = (try nanga.core.dex_books(found.view_of(), ids)).ok()?
         return .Some(nanga.core.Shelf { books: list, more: page < 20 })
     }
-    let v = extension(source, if query.is_empty() { "getPopular($page)" } else { "search(${std.json.encode(query)}, $page, __filters())" })?
+    let v = extension(program, source, if query.is_empty() { "getPopular($page)" } else { "search(${std.json.encode(query)}, $page, __filters())" })?
     .Some(nanga.core.extension_books(v, source.id))
 }
 
-priv fn about(source: nanga.core.Source, book: str) -> Option<nanga.core.About> needs { Web } {
+priv fn about(program: str, source: nanga.core.Source, book: str) -> Option<nanga.core.About> needs { Web } {
     if source.id == nanga.core.PEPPER {
         let body = page_at(nanga.core.pepper_chapters_url())?
         return .Some(nanga.core.pepper_about((try nanga.core.pepper_chapters(body.view_of())).ok()?))
     }
-    if source.id != nanga.core.DEX { return .Some(nanga.core.extension_about(extension(source, "getDetail(${std.json.encode(book)})")?.get("of") ?? .Null)) }
+    if source.id != nanga.core.DEX { return .Some(nanga.core.extension_about(extension(program, source, "getDetail(${std.json.encode(book)})")?.get("of") ?? .Null)) }
     let body = page_at(nanga.core.dex_book_url(book))?
     let out = (try nanga.core.dex_about(body.view_of())).ok()?
     let from: u64 = 0
@@ -88,13 +85,13 @@ priv fn about(source: nanga.core.Source, book: str) -> Option<nanga.core.About> 
     }
 }
 
-priv fn pages(source: nanga.core.Source, chapter: nanga.core.Chapter) -> Option<Vec<nanga.core.Link>> needs { Web } {
+priv fn pages(program: str, source: nanga.core.Source, chapter: nanga.core.Chapter) -> Option<Vec<nanga.core.Link>> needs { Web } {
     if source.id == nanga.core.PEPPER { return .Some([nanga.core.Link { url: u.clone() } for u in nanga.core.pepper_pages(chapter)]) }
     if source.id == nanga.core.DEX {
         let body = page_at(nanga.core.dex_pages_url(chapter.id))?
         return .Some([nanga.core.Link { url: u.clone() } for u in (try nanga.core.dex_pages(body.view_of())).ok()?])
     }
-    .Some(nanga.core.extension_pages(extension(source, "getPageList(${std.json.encode(chapter.id)})")?))
+    .Some(nanga.core.extension_pages(extension(program, source, "getPageList(${std.json.encode(chapter.id)})")?))
 }
 
 /// The middle of a picture, in a cover's shape.
@@ -123,23 +120,23 @@ priv fn index(repo: str) -> Option<Vec<nanga.core.Offer>> needs { nanga.engine.O
 }
 
 /// Keeps an extension only once its code has run.
-priv fn install(offer: nanga.core.Offer) -> Option<nanga.core.Source> needs { Web } {
+priv fn install(program: str, offer: nanga.core.Offer) -> Option<nanga.core.Source> needs { Web } {
     let body = page_at(offer.code_url)?
     let source = nanga.core.Source { code: std.text.from_utf8_lossy(body), ..offer.source.clone() }
-    let _ = extension(source, "getFilterList()")?
+    let _ = extension(program, source, "getFilterList()")?
     .Some(source)
 }
 
-/// Answers until `asks` closes.
-pub fn answer(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) needs { Web } {
+/// Answers until `asks` closes. `program` is what runs an extension.
+pub fn answer(program: str, asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) needs { Web } {
     while (try asks.recv()).ok() is .Some(ask) {
         let said = match ask {
-            .Books { turn, source, query, page } => News.Books { turn, source: source.id.clone(), got: books(source, query, page) },
-            .About { turn, source, book } => News.About { turn, got: about(source, book) },
-            .Pages { turn, source, chapter } => News.Pages { turn, got: pages(source, chapter) },
+            .Books { turn, source, query, page } => News.Books { turn, source: source.id.clone(), got: books(program, source, query, page) },
+            .About { turn, source, book } => News.About { turn, got: about(program, source, book) },
+            .Pages { turn, source, chapter } => News.Pages { turn, got: pages(program, source, chapter) },
             .Picture { link, is_cover } => News.Picture { url: link.url.clone(), got: picture(link, is_cover) },
             .Index { repo } => News.Index { repo: repo.clone(), got: index(repo) },
-            .Install(offer) => News.Installed { name: offer.source.name.clone(), got: install(offer) },
+            .Install(offer) => News.Installed { name: offer.source.name.clone(), got: install(program, offer) },
         }
         let _ = news.send(move said)
     }

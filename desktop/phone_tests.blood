@@ -1,0 +1,7 @@
+namespace nanga.desktop
+
+test "a swipe needs distance or speed, and turning back cancels it" {
+    assert(swiped(-150.0, 0.0, 390.0) == 1 && swiped(150.0, 0.0, 390.0) == -1)
+    assert(swiped(-30.0, -900.0, 390.0) == 1 && swiped(-30.0, 0.0, 390.0) == 0)
+    assert(swiped(-150.0, 900.0, 390.0) == 0)
+}

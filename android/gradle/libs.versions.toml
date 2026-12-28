@@ -1,0 +1,11 @@
+[versions]
+agp = "9.4.1"
+activity = "1.13.0"
+coreKtx = "1.19.1"
+
+[libraries]
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-activity = { module = "androidx.activity:activity-ktx", version.ref = "activity" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

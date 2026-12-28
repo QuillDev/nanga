@@ -27,8 +27,12 @@
 #include <unistd.h>
 #include "quickjs.h"
 
-#ifndef __x86_64__
-#error "the system call filter is written for x86-64"
+#if defined(__x86_64__)
+#define THIS_ARCH AUDIT_ARCH_X86_64
+#elif defined(__aarch64__)
+#define THIS_ARCH AUDIT_ARCH_AARCH64
+#else
+#error "the system call filter knows x86-64 and arm64"
 #endif
 
 // prelude.js, what every plugin runs on top of.
@@ -177,7 +181,7 @@ static int lock_down(void) {
 #define ALLOW(name) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_##name, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
   struct sock_filter rules[] = {
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, THIS_ARCH, 1, 0),
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
     ALLOW(read), ALLOW(write), ALLOW(mmap), ALLOW(munmap), ALLOW(mremap), ALLOW(brk), ALLOW(madvise),
@@ -198,7 +202,13 @@ int nako_quickjs_run(uint64_t memory, uint32_t seconds) {
   setrlimit(RLIMIT_CORE, &none);
   // The server stops a slow plugin itself. This is for one that no longer listens.
   alarm(seconds);
-  if (close_range(3, ~0U, 0) != 0 || lock_down() != 0) return 3;
+#ifdef __ANDROID__
+  // Android kills an app that calls close_range before version 14.
+  for (int fd = 3, most = (int)sysconf(_SC_OPEN_MAX); fd < most; fd++) close(fd);
+#else
+  if (close_range(3, ~0U, 0) != 0) return 3;
+#endif
+  if (lock_down() != 0) return 3;
   rt = JS_NewRuntime();
   if (!rt) return 5;
   JS_SetMemoryLimit(rt, memory);
@@ -221,3 +231,8 @@ int nako_quickjs_run(uint64_t memory, uint32_t seconds) {
     else answer_with(v);
   }
 }
+
+#ifdef __ANDROID__
+// An Android app is a library, so extensions run in a program of their own.
+int main(int argc, char **argv) { return nako_quickjs_run(268435456, argc > 2 ? (uint32_t)atoi(argv[2]) : 150); }
+#endif

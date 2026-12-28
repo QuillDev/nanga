@@ -33,10 +33,11 @@ priv fn labelled(scene: ui.Scene<Msg>, label: str) -> Option<ui.Id> {
     .None
 }
 
-priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs } {
     let path = std.path.join(folder(), "library.json")
     let text = nako.native.text_sizes()
-    let s = State { text, saved: open_saved(path), wants: "Search every source" }
+    let s = State { text, saved: open_saved(path), is_touch: Phone.here() }
+    if !s.is_touch { s.wants = "Search every source" }
     for repo in s.saved.repos { s.asks.push(.Index { repo: repo.clone() }) }
     if !s.saved.library.is_empty() { s.tab = .Library }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -46,12 +47,14 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
     loop {
         if s.is_dirty { s.compose(); r.invalidate_all() }
         let going = r.next(mut s,
-            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 480.0, h: 400.0 }) } }) },
+            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 340.0, h: 400.0 }) } }) },
             { _id, s, mut v => draw(s, mut v) },
             { _id, mut s, move msg, mut _c => { s.on(msg); if msg is .Typed { .. } { s.compose(); s.is_dirty = true } } })
         if !going { return 0 }
         if !r.is_open(ui.app.MAIN) { return 2 }
         s.now = std.perf.now_ns()
+        s.hear_phone()
+        s.slide_on()
         if r.find_slot(ui.app.MAIN) is .Some(slot) {
             if move r.take_slot(slot) is .Some(lw) {
                 defer r.restore_slot(slot, move lw)
@@ -86,14 +89,16 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
     }
 }
 
-priv fn start() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, Web } {
+pub fn start() -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs, Web } {
+    // This app again, or on Android the program that comes with it.
+    let program = std.sys.Env.var("NANGA_PLUGIN") ?? "/proc/self/exe"
     let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move asks)
     let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move news)
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for _ in 0..WORKERS { tasks.push_linear(fork { answer(asks, news) }) }
+        for _ in 0..WORKERS { tasks.push_linear(fork { answer(program, asks, news) }) }
         let stop = std.tasks.scope_token()
         let code = run(asks, news)
         asks.close()
@@ -106,5 +111,5 @@ priv fn start() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, Web } {
 pub fn main() -> u8 { provide { std.Unsafe } {
     let how = provide { std.sys.Host } { std.os.args() }
     if how.get_cloned(0) == .Some("plugin") { return provide { nako_quickjs.C } { nanga.engine.plugin_main(how.get_cloned(1) ?? "") } }
-    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, nako.native.Host, nako_tls.Native, nako_tls.C.Live(nako_tls.contexts(false)) } { start() }
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, nako.native.Host, nako_tls.Native, nako_tls.C.Live(nako_tls.contexts(false)), Phone.Absent } { start() }
 } }

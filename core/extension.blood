@@ -4,7 +4,7 @@ namespace nanga.core
 priv fn part(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
 priv fn word(v: std.json.Value, key: str) -> str { part(v, key).as_str() ?? "" }
 priv fn items(v: std.json.Value) -> Vec<std.json.Value> { if v.is_array() { [v.at(i) ?? .Null for i in 0..v.len()] } else { [] } }
-priv fn one_line(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
+fn one_line(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
 
 priv fn headers_in(v: std.json.Value) -> Vec<Header> {
     let out: Vec<Header> = []

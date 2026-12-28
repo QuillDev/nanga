@@ -1,0 +1,77 @@
+/// What a phone tells the app, and what fingers do. Only the window's own thread may call this.
+namespace nanga.desktop
+
+pub service Phone {
+    fn here() -> bool;
+    /// `leave` goes to the home screen.
+    fn tell(what: str);
+    /// `back`, or `swipe` with its phase, how far sideways it went and how fast, in points. Doesn't wait for one.
+    fn hear() -> Option<str>;
+}
+
+pub layer Phone.Absent: Phone {
+    fn here() -> bool { false }
+    fn tell(_what: str) {}
+    fn hear() -> Option<str> { .None }
+}
+
+/// A page sliding to where a swipe left it.
+@derive(Copy)
+pub struct Glide { from: f32, to: f32, since: u64 }
+
+priv const GLIDE_NS: u64 = 180_000_000
+/// How fast a flick is, in points a second.
+priv const FLICK: f32 = 400.0
+priv const TABS: [Tab; 4] = [Tab.Search, Tab.Library, Tab.Browse, Tab.Extensions]
+
+/// 1 to go on, -1 to go back and 0 to stay.
+pub fn swiped(dx: f32, speed: f32, w: f32) -> i64 {
+    if dx.abs() > w * 0.25 && dx * speed > -FLICK * dx.abs() || speed.abs() > FLICK && dx * speed > 0.0 { if dx < 0.0 { 1 } else { -1 } } else { 0 }
+}
+
+/// Phase 0 while the finger moves, 1 once it lifts, 2 when Android took the swipe.
+pub fn State.swipe(mut s: State, phase: u64, dx: f32, speed: f32) {
+    if s.over != .Nothing { return }
+    s.is_dirty = true
+    let way = if phase == 1 { swiped(dx, speed, s.window.w) } else { 0 }
+    if phase == 0 { s.end_glide() }
+    let reader = s.reader.clone()
+    if reader is .Some(open) && open.strip != .Some(true) {
+        let is_end = if dx < 0.0 { open.page + 1 >= open.links.len() && open.chapter == 0 } else { open.page == 0 }
+        if phase == 0 { s.drag = if is_end { dx / 4.0 } else { dx }; return }
+        let to = if way == 0 || is_end || open.links.is_empty() { 0.0 } else if way > 0 { -s.window.w } else { s.window.w }
+        s.glide = .Some(Glide { from: s.drag, to, since: s.now })
+        return
+    }
+    if s.reader is .Some(_) || s.reading is .Some(_) { if way < 0 { s.on(.Back) }; return }
+    if way == 0 { return }
+    for i in 0..TABS.len() {
+        if TABS[i] != s.tab { continue }
+        if way > 0 && i + 1 < TABS.len() { s.go(TABS[i + 1]) } else if way < 0 && i > 0 { s.go(TABS[i - 1]) }
+        return
+    }
+}
+
+priv fn State.end_glide(mut s: State) {
+    let .Some(g) = s.glide else { return }
+    s.glide = .None
+    s.drag = 0.0
+    if g.to != 0.0 { s.on(.Turn(g.to < 0.0)) }
+}
+
+/// Moves a page on. Call it before drawing.
+pub fn State.slide_on(mut s: State) {
+    let .Some(g) = s.glide else { return }
+    s.is_dirty = true
+    if s.now >= g.since + GLIDE_NS { s.end_glide(); return }
+    let left = 1.0 - std.u64.saturating_sub(s.now, g.since).to_f32() / GLIDE_NS.to_f32()
+    s.drag = g.to + (g.from - g.to) * left * left * left
+}
+
+pub fn State.hear_phone(mut s: State) needs { Phone } {
+    while Phone.hear() is .Some(said) {
+        let parts = said.split(" ")
+        if parts[0] == "swipe" && parts.len() == 4 { s.swipe(std.num.parse_u64(parts[1]) ?? 2, (std.num.parse_f64(parts[2]) ?? 0.0).to_f32(), (std.num.parse_f64(parts[3]) ?? 0.0).to_f32()) }
+        if said == "back" { if s.over != .Nothing || s.reader is .Some(_) || s.reading is .Some(_) { s.on(.Back) } else { Phone.tell("leave") } }
+    }
+}
