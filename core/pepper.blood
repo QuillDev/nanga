@@ -3,7 +3,9 @@ namespace nanga.core
 
 priv const ROOT: str = "https://www.peppercarrot.com/0_sources"
 
-pub fn pepper_books() -> Vec<Book> { [Book { id: "pepper-carrot", title: "Pepper & Carrot", cover: "$ROOT/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01.jpg" }] }
+pub fn pepper_books() -> Vec<Book> { [Book { source: PEPPER.clone(), id: PEPPER.clone(), title: "Pepper & Carrot", cover: Link { url: "$ROOT/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01.jpg" } }] }
+
+pub fn pepper_about(chapters: Vec<Chapter>) -> About { About { author: "David Revoy", status: "Ongoing", text: "The adventures of Pepper, a young witch, and her cat Carrot.", chapters: chapters.clone() } }
 
 pub fn pepper_chapters_url() -> str { "$ROOT/episodes.json" }
 
@@ -19,6 +21,7 @@ pub fn pepper_chapters(body: [u8]) -> Vec<Chapter> fails { std.json.Bad } {
         // The title strip is page 0, which the count leaves out.
         list.push(Chapter { id, title, pages: one.field("total_pages")?.as_u64()? + 1 })
     }
+    list.reverse()
     list
 }
 

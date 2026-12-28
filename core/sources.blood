@@ -1,14 +1,41 @@
-/// The sources the app comes with. Everything here is plain data in and out; the app does the asking.
+/// Sources and what they give. Everything here is plain data in and out; the app does the asking.
 namespace nanga.core
 
-@derive(Copy, Eq)
-pub enum Source { MangaDex, PepperCarrot }
+/// `code` is an extension's program and `info` what its index says about it. The ones that come with the app have neither.
+@derive(std.Json)
+pub struct Source { pub id: str, pub name: str, pub lang: str, pub version: str = "", pub info: str = "", pub code: str = "" }
 
-pub const SOURCES: [Source; 2] = [Source.MangaDex, Source.PepperCarrot]
+pub const DEX: str = "mangadex"
+pub const PEPPER: str = "pepper-carrot"
 
-pub fn Source.name(s: Source) -> str { match s { .MangaDex => "MangaDex", .PepperCarrot => "Pepper & Carrot" } }
+pub fn built_in() -> Vec<Source> { [Source { id: DEX.clone(), name: "MangaDex", lang: "en" }, Source { id: PEPPER.clone(), name: "Pepper & Carrot", lang: "en" }] }
 
-pub struct Book { pub id: str, pub title: str, pub cover: str }
+@derive(std.Json)
+pub struct Header { pub name: str, pub value: str }
 
-/// `pages` is how many there are, when the source says.
-pub struct Chapter { pub id: str, pub title: str, pub pages: u64 }
+/// A picture on the web, and what its site wants to hear before it gives it.
+@derive(std.Json)
+pub struct Link { pub url: str, pub headers: Vec<Header> = [] }
+
+@derive(std.Json)
+pub struct Book { pub source: str, pub id: str, pub title: str, pub cover: Link }
+
+/// Some of a source's books. `more` says there is another page.
+pub struct Shelf { pub books: Vec<Book>, pub more: bool = false }
+
+pub struct Chapter { pub id: str, pub title: str, pub pages: u64 = 0 }
+
+/// The newest chapter comes first.
+pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [] }
+
+/// How far a book has been read.
+@derive(std.Json)
+pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [] }
+
+/// What is kept between runs. `strips` are the sources read as one long strip, and `paged` the ones that aren't.
+@derive(std.Json)
+pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub strips: Vec<str> = [], pub paged: Vec<str> = [] }
+
+pub fn language(code: str) -> str {
+    match code { "en" => "English", "es" => "Spanish", "it" => "Italian", "ar" => "Arabic", "fr" => "French", "de" => "German", "id" => "Indonesian", "th" => "Thai", "zh" => "Chinese", "ja" => "Japanese", "ko" => "Korean", "ru" => "Russian", "pt" | "pt-br" => "Portuguese", "all" => "All", _ => code.clone() }
+}

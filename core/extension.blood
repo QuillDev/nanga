@@ -1,0 +1,76 @@
+/// What Mangayomi extensions and their indexes say.
+namespace nanga.core
+
+priv fn part(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn word(v: std.json.Value, key: str) -> str { part(v, key).as_str() ?? "" }
+priv fn items(v: std.json.Value) -> Vec<std.json.Value> { if v.is_array() { [v.at(i) ?? .Null for i in 0..v.len()] } else { [] } }
+priv fn one_line(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
+
+priv fn headers_in(v: std.json.Value) -> Vec<Header> {
+    let out: Vec<Header> = []
+    if v is .Object { keys, values } { for i in 0..keys.len() { if values[i] is .Str(text) { out.push(Header { name: keys[i].clone(), value: text.clone() }) } } }
+    out
+}
+
+/// A source an index offers, before its code is here.
+pub struct Offer { pub source: Source, pub code_url: str }
+
+/// The manga an index offers in JavaScript. None when it isn't an index.
+pub fn read_index(text: str, repo: str) -> Option<Vec<Offer>> {
+    let all = (try std.json.Value.parse(text)).ok()?
+    if !all.is_array() { return .None }
+    let out: Vec<Offer> = []
+    for e in items(all) {
+        let kind = part(e, "itemType")
+        let is_manga = if kind == .Null { part(e, "isManga") == .Bool(true) } else { kind.as_u64() == .Some(0) }
+        let code_url = word(e, "sourceCodeUrl")
+        // A file beside the index.
+        if !code_url.is_empty() && !code_url.contains("://") { code_url = "${repo[0..(repo.rfind("/") ?? 0)]}/$code_url" }
+        if !is_manga || part(e, "sourceCodeLanguage").as_u64() != .Some(1) || !code_url.starts_with("https://") { continue }
+        let id = part(e, "id")
+        let name = word(e, "name")
+        out.push(Offer { source: Source { id: "$repo#${if id == .Null { name.clone() } else { id.encode() }}", name, lang: word(e, "lang"), version: word(e, "version"), info: e.encode() }, code_url })
+    }
+    .Some(out)
+}
+
+/// `v` has the extension's answer under `of` and the headers its site wants under `headers`.
+pub fn extension_books(v: std.json.Value, source: str) -> Shelf {
+    let answer = part(v, "of")
+    let headers = headers_in(part(v, "headers"))
+    let books: Vec<Book> = []
+    for one in items(part(answer, "list")) {
+        let id = word(one, "link")
+        if id.is_empty() || books.any({ b => b.id == id }) { continue }
+        let title = one_line(word(one, "name"))
+        books.push(Book { source: source.clone(), id, title, cover: Link { url: word(one, "imageUrl"), headers: headers.clone() } })
+    }
+    Shelf { books, more: part(answer, "hasNextPage") == .Bool(true) }
+}
+
+pub fn extension_about(v: std.json.Value) -> About {
+    let list = if part(v, "chapters") == .Null { part(v, "episodes") } else { part(v, "chapters") }
+    let chapters: Vec<Chapter> = []
+    for one in items(list) {
+        let id = word(one, "url")
+        if id.is_empty() { continue }
+        let title = one_line(word(one, "name"))
+        chapters.push(Chapter { id: id.clone(), title: if title.is_empty() { id } else { title } })
+    }
+    let status = match part(v, "status").as_u64() { .Some(0) => "Ongoing", .Some(1) => "Completed", .Some(2) => "On hiatus", .Some(3) => "Cancelled", _ => "" }
+    About { author: one_line(word(v, "author")), status, text: one_line(word(v, "description")), chapters }
+}
+
+pub fn extension_pages(v: std.json.Value) -> Vec<Link> {
+    let shared = headers_in(part(v, "headers"))
+    let out: Vec<Link> = []
+    for one in items(part(v, "of")) {
+        let url = one.as_str() ?? word(one, "url")
+        if url.is_empty() { continue }
+        let own = headers_in(part(one, "headers"))
+        out.push(Link { url, headers: if own.is_empty() { shared.clone() } else { own } })
+    }
+    out
+}
+
+pub fn named_status(text: str) -> str { match text { "ongoing" => "Ongoing", "completed" => "Completed", "hiatus" => "On hiatus", "cancelled" => "Cancelled", _ => "" } }

@@ -1,74 +1,110 @@
 namespace nanga.desktop
 
-priv const WORKERS: u64 = 4
+priv const WORKERS: u64 = 8
+/// Pictures asked for at once, which leaves workers for everything else.
+priv const MOST_PICTURES: u64 = 5
+priv const REPO: str = "https://raw.githubusercontent.com/QuillDev/nanga/main/extensions/index.json"
 
-/// The fonts come beside the program. `NANGA_FONTS` points somewhere else.
-priv fn font_folder() -> str needs { std.sys.Env, std.sys.Fs, nako.native.Files } {
-    std.sys.Env.var("NANGA_FONTS") ?? std.path.join(nako.native.asset_folder(nako.native.config_root()), "fonts")
+/// `NANGA_CONFIG` points a test at another folder.
+priv fn folder() -> str needs { std.sys.Env } { std.sys.Env.var("NANGA_CONFIG") ?? std.path.join(nako.native.config_root(), "nanga") }
+
+priv fn open_saved(path: str) -> nanga.core.Saved needs { std.sys.Fs } {
+    try { std.json.decode<nanga.core.Saved>(std.sys.Fs.read_text(path)?)? } catch { _ => nanga.core.Saved { repos: [REPO.clone()] } }
 }
 
-priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, nako.native.Files, std.sys.Env, std.sys.Fs } {
+priv fn focused_label(scene: ui.Scene<Msg>) -> str {
+    let .Some(sem) = scene.a11y.node(scene.eph.focus) else { return "" }
+    if !(sem.role is .TextField) { return "" }
+    let start = sem.label_at.to_u64()
+    std.text.from_utf8_slice(scene.a11y.curr.bytes.view_of()[start..start + sem.label_len.to_u64()]) ?? ""
+}
+
+/// The field with this label, when it shows.
+priv fn labelled(scene: ui.Scene<Msg>, label: str) -> Option<ui.Id> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let words: Vec<u8> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut gone, mut words)
+    for n in nodes {
+        let start = n.label_at.to_u64()
+        let id = ui.Id { bits: n.id }
+        if (std.text.from_utf8_slice(words.view_of()[start..start + n.label_len.to_u64()]) ?? "") == label && scene.a11y.node(id) is .Some(sem) && sem.role is .TextField { return .Some(id) }
+    }
+    .None
+}
+
+priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    let path = std.path.join(folder(), "library.json")
+    let text = nako.native.text_sizes()
+    let s = State { text, saved: open_saved(path), wants: "Search every source" }
+    for repo in s.saved.repos { s.asks.push(.Index { repo: repo.clone() }) }
+    if !s.saved.library.is_empty() { s.tab = .Library }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_idle_wait_ms(30)
-    let fonts = font_folder()
-    r.font(SANS, "$fonts/Inter-Regular.ttf")
-    r.font(SANS_BOLD, "$fonts/Inter-SemiBold.ttf")
-    let s = State {}
-    s.show_source(.MangaDex)
     let busy: u64 = 0
     loop {
+        if s.is_dirty { s.compose(); r.invalidate_all() }
         let going = r.next(mut s,
-            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1000.0, h: 800.0 }, min: .Some(ui.app.Size { w: 420.0, h: 400.0 }) } }) },
+            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1200.0, h: 800.0 }, min: .Some(ui.app.Size { w: 480.0, h: 400.0 }) } }) },
             { _id, s, mut v => draw(s, mut v) },
-            { _id, mut s, move msg, mut _c => s.on(msg) })
+            { _id, mut s, move msg, mut _c => { s.on(msg); if msg is .Typed { .. } { s.compose(); s.is_dirty = true } } })
         if !going { return 0 }
         if !r.is_open(ui.app.MAIN) { return 2 }
-        for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
-        let changed = false
-        let wanted = s.wanted()
-        let _ = r.with_window(ui.app.MAIN) { mut sh =>
-            s.drop_pictures(mut sh, wanted)
-            while news.try_recv() is .Ok(n) {
-                changed = true
-                if n is .Picture { url, got } { busy -= 1; s.take_picture(mut sh, url, got) } else { s.hear(n) }
+        s.now = std.perf.now_ns()
+        if r.find_slot(ui.app.MAIN) is .Some(slot) {
+            if move r.take_slot(slot) is .Some(lw) {
+                defer r.restore_slot(slot, move lw)
+                let size = lw.session.scene.vp()
+                if size.w > 0.0 && (size.w != s.window.w || size.h != s.window.h) { s.window = nako.ui.spot(0.0, 0.0, size.w, size.h); s.is_dirty = true }
+                let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
+                if x != s.pointer_x || y != s.pointer_y { s.pointer_x = x; s.pointer_y = y; s.list.has_moved = true; if s.paper.follows_pointer { s.is_dirty = true } }
+                if !s.wants.is_empty() && labelled(lw.session.scene, s.wants) is .Some(id) {
+                    s.wants = ""
+                    let _ = lw.session.scene.eph.focus_to(id)
+                    lw.session.invalidate()
+                }
+                s.focused(focused_label(lw.session.scene))
+                s.drop_pictures(mut lw.sh)
+                while news.try_recv() is .Ok(n) { if n is .Picture { url, got } { busy -= 1; s.take_picture(mut lw.sh, url, got) } else { s.hear(n) } }
             }
         }
-        // A few at a time, so turning a page never waits behind a list of covers.
-        for (url, w) in wanted {
-            if busy >= WORKERS - 1 { break }
-            if s.pictures.contains(url) { continue }
-            s.pictures.insert(url.clone(), Picture {})
+        if s.side.tick(s.now, false) || s.side.is_sliding() { s.is_dirty = true }
+        s.search_soon()
+        for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
+        for n in s.needs {
+            if busy >= MOST_PICTURES { break }
+            if s.pictures.contains(n.link.url) { continue }
+            s.pictures.insert(n.link.url.clone(), Picture { is_cover: n.is_cover })
             busy += 1
-            let _ = asks.send(.Picture { url: url.clone(), w })
+            let _ = asks.send(.Picture { link: n.link.clone(), is_cover: n.is_cover })
         }
-        if changed { r.invalidate_all() }
+        if std.mem.replace(mut s.is_changed, false) {
+            let kept: bool = try { std.sys.Fs.make_dir_all(folder())?; std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(s.saved)))?; true } catch { _ => false }
+            if !kept { s.toast = "Can't save your library"; s.is_dirty = true }
+        }
     }
 }
 
-priv fn start() -> u8 needs { ui.WindowHost, nako.native.Files, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks, http.Tls, http.HostLookup } {
+priv fn start() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, Web } {
     let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move asks)
     let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move news)
     scope {
-        let one = fork { answer(asks, news) }
-        let two = fork { answer(asks, news) }
-        let three = fork { answer(asks, news) }
-        let four = fork { answer(asks, news) }
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        for _ in 0..WORKERS { tasks.push_linear(fork { answer(asks, news) }) }
         let stop = std.tasks.scope_token()
         let code = run(asks, news)
         asks.close()
         stop.cancel()
-        one.join_ok()
-        two.join_ok()
-        three.join_ok()
-        four.join_ok()
+        Vec.drain_with(move tasks, { move t => t.join_ok() })
         code
     }
 }
 
-pub fn main() -> u8 { provide { std.Unsafe } { provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, nako.native.Host, nako_tls.Native, nako_tls.C.Live(nako_tls.contexts(false)) } {
-    // Windows checks certificates against its own store.
-    if std.os.target() is .Windows { provide { http.tls.Live } { start() } } else { provide { nako_tls.OpenSsl("") } { start() } }
-} } }
+pub fn main() -> u8 { provide { std.Unsafe } {
+    let how = provide { std.sys.Host } { std.os.args() }
+    if how.get_cloned(0) == .Some("plugin") { return provide { nako_quickjs.C } { nanga.engine.plugin_main(how.get_cloned(1) ?? "") } }
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, nako.native.Host, nako_tls.Native, nako_tls.C.Live(nako_tls.contexts(false)) } { start() }
+} }

@@ -7,7 +7,7 @@ test "MangaDex books keep the order of the newest chapters and prefer English ti
     let body = r#"{"data":[{"id":"a","attributes":{"title":{"ja-ro":"Neko"},"altTitles":[{"ja":"x"},{"en":"Cat"}]},"relationships":[]},{"id":"b","attributes":{"title":{"ja-ro":"Inu"},"altTitles":[]},"relationships":[{"id":"z","type":"cover_art","attributes":{"fileName":"f.jpg"}}]}]}"#
     let books = dex_books(std.bytes.of_str(body), ids)?
     assert(books[0].title == "Inu")
-    assert(books[0].cover == "https://uploads.mangadex.org/covers/b/f.jpg.512.jpg")
+    assert(books[0].cover.url == "https://uploads.mangadex.org/covers/b/f.jpg.512.jpg")
     assert(books[1].title == "Cat")
 }
 
@@ -30,4 +30,27 @@ test "Pepper & Carrot episodes start with their title strip" {
     let pages = pepper_pages(list[0])
     assert(pages.len() == 5)
     assert(pages[0].ends_with("ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P00.jpg"))
+}
+
+test "an index offers its manga written in JavaScript, with links beside it" {
+    let text = r#"[{"id":7,"name":"A","lang":"en","version":"0.1","itemType":0,"sourceCodeLanguage":1,"sourceCodeUrl":"https://x.example/a.js"},{"id":8,"name":"Anime","itemType":1,"sourceCodeLanguage":1,"sourceCodeUrl":"https://x.example/b.js"},{"id":9,"name":"Dart","itemType":0,"sourceCodeLanguage":0,"sourceCodeUrl":"https://x.example/c.dart"},{"id":3,"name":"Old","isManga":true,"sourceCodeLanguage":1,"sourceCodeUrl":"https://x.example/d.js"}]"#
+    let found = read_index(text, "https://r.example/index.json") ?? []
+    assert(found.len() == 2)
+    assert(found[0].source.id == "https://r.example/index.json#7" && found[0].code_url == "https://x.example/a.js")
+    assert(found[1].source.name == "Old")
+    assert(read_index("<html>", "https://r.example/index.json").is_none())
+}
+
+test "an extension's pages can be plain links or carry their own headers" {
+    let v = std.json.Value.parse(r#"{"of":["https://a.example/1.jpg",{"url":"https://a.example/2.jpg","headers":{"Referer":"https://own.example/"}},{"name":"no link"}],"headers":{"Referer":"https://a.example/"}}"#)?
+    let pages = extension_pages(v)
+    assert(pages.len() == 2)
+    assert(pages[0].headers[0].value == "https://a.example/")
+    assert(pages[1].url == "https://a.example/2.jpg" && pages[1].headers[0].value == "https://own.example/")
+}
+
+test "an extension's chapters come under either name" {
+    let about = extension_about(std.json.Value.parse(r#"{"author":"Quill","status":1,"description":" A  tale ","episodes":[{"name":"Ch. 2","url":"/2"},{"name":"","url":"/1"},{"name":"Lost"}]}"#)?)
+    assert(about.status == "Completed" && about.text == "A tale")
+    assert(about.chapters.len() == 2 && about.chapters[1].title == "/1")
 }

@@ -1,0 +1,32 @@
+/// What the parts of the engine share.
+namespace nanga.engine
+
+pub struct Refused { pub status: u16, pub why: str }
+pub fn refused(status: u16, why: str) -> Refused { Refused { status, why: why.clone() } }
+
+/// `program` is this app, which starts itself again for each call.
+pub struct Site { pub program: str, pub source_timeout_ms: u64 = 60_000, pub source_private: bool = false }
+
+pub fn member(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+/// Leaves out a header that isn't valid.
+pub fn with_headers(move r: http.ClientRequest, headers: [(str, str)]) -> http.ClientRequest {
+    for h in headers { http.ClientHeaders.set(mut r.headers, h.0, h.1) ?? () }
+    r
+}
+
+priv const HEX: [u8; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F']
+priv fn form_word(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '.' || b == '_' || b == '*' { out.push_byte(b) }
+        else if b == ' ' { out.push_byte('+') }
+        else { out.push_byte('%'); out.push_byte(HEX[(b >> 4).to_u64()]); out.push_byte(HEX[(b & 15).to_u64()]) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+pub fn form_text(fields: [(str, str)]) -> str { std.text.join(["${form_word(f.0)}=${form_word(f.1)}" for f in fields], "&") }
+
+pub fn past_spaces(s: str, at: u64) -> u64 { std.text.skip_bytes(s, at, { c => std.text.is_ascii_space(c) }) }
+pub fn past_digits(s: str, at: u64) -> u64 { std.text.skip_bytes(s, at, { c => std.text.is_ascii_digit(c) }) }
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }

@@ -1,104 +1,339 @@
+/// What the window shows and what happens to it.
 namespace nanga.desktop
 
-@derive(Copy)
-pub enum Msg { From(nanga.core.Source), Open(u64), Read(u64), Turn(bool), Back }
+@derive(Copy, Eq)
+pub enum Tab { Search, Library, Browse, Extensions }
+
+pub enum Msg {
+    Go(Tab), Side, Typed { key: str, text: str }, Enter, Back,
+    PickList, Pick(str), SeeAll(str),
+    Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
+}
 
 @derive(Copy, Eq)
-pub enum Place { Books, Chapters, Pages }
+pub enum Over { Nothing, Sources, Repo }
+
+/// One source's answer to a search, or the one being browsed.
+pub struct Found { pub source: str, pub books: Vec<nanga.core.Book> = [], pub page: u64 = 1, pub more: bool = false, pub waits: bool = true, pub failed: bool = false }
+
+pub struct Reading { pub source: nanga.core.Source, pub book: nanga.core.Book, pub about: nanga.core.About = nanga.core.About {}, pub waits: bool = true, pub failed: bool = false }
+
+/// `into` is how far down `page` the window's top is, in a strip.
+pub struct Reader { pub chapter: u64, pub links: Vec<nanga.core.Link> = [], pub page: u64 = 0, pub into: f32 = 0.0, pub strip: Option<bool> = .None, pub waits: bool = true, pub failed: bool = false }
 
 /// `id` is none while it loads, and stays so when `failed`.
 @derive(Copy)
-pub struct Picture { pub id: ui.ImageId = ui.ImageId.none(), pub w: f32 = 0.0, pub h: f32 = 0.0, pub failed: bool = false }
+pub struct Picture { pub id: ui.ImageId = ui.ImageId.none(), pub w: f32 = 0.0, pub h: f32 = 0.0, pub failed: bool = false, pub is_cover: bool = false }
+
+/// A picture to draw, inside `room`.
+@derive(Copy)
+pub struct Art { pub at: nako.ui.Spot, pub room: nako.ui.Spot, pub id: ui.ImageId, pub radius: f32 }
+pub struct Need { pub link: nanga.core.Link, pub is_cover: bool }
 
 pub struct State {
-    pub place: Place = .Books
-    pub source: nanga.core.Source = .MangaDex
-    pub books: Vec<nanga.core.Book> = []
-    pub book: u64 = 0
-    pub chapters: Vec<nanga.core.Chapter> = []
-    pub chapter: u64 = 0
-    pub pages: Vec<str> = []
-    pub page: u64 = 0
-    pub is_loading: bool = false
-    pub failed: bool = false
+    pub paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
+    pub text: ui.TextSizes = ui.TextSizes {}
+    pub window: nako.ui.Spot = nako.ui.spot(0.0, 0.0, 1200.0, 800.0)
+    pub pointer_x: f32 = -1.0
+    pub pointer_y: f32 = -1.0
+    pub now: u64 = 0
+    pub is_dirty: bool = true
+    pub scroll: nako.ui.Scrolls = nako.ui.Scrolls {}
+    pub side: nako.ui.Sidebar = nako.ui.Sidebar { w: 210.0 }
+    pub list: nako.ui.ListState = nako.ui.ListState {}
+    pub draft: Option<nako.ui.Draft> = .None
+    pub over: Over = .Nothing
+    /// The label of a field to put the keyboard in once it shows.
+    pub wants: str = ""
+    pub toast: str = ""
+
+    pub saved: nanga.core.Saved = nanga.core.Saved {}
+    pub is_changed: bool = false
+    pub tab: Tab = .Search
+    pub query: str = ""
+    pub narrow: str = ""
+    pub source_query: str = ""
+    pub repo: str = ""
+    /// When a search field was last typed in, until it is searched for.
+    pub typed_at: Option<u64> = .None
+    pub turn: u64 = 0
+    pub found: Vec<Found> = []
+    pub browse: Found = Found { source: "mangadex", waits: false }
+    pub reading: Option<Reading> = .None
+    pub reader: Option<Reader> = .None
+    pub offers: Vec<nanga.core.Offer> = []
+    pub installing: Vec<str> = []
+
     pub pictures: Map<str, Picture> = Map.new()
+    pub arts: Vec<Art> = []
+    pub needs: Vec<Need> = []
     pub asks: Vec<Ask> = []
 }
 
-pub const COVER_W: u32 = 320
-pub const PAGE_W: u32 = 1600
+pub fn State.sources(s: State) -> Vec<nanga.core.Source> { let all = nanga.core.built_in(); for one in s.saved.sources { all.push(one.clone()) }; all }
+pub fn State.source(s: State, id: str) -> Option<nanga.core.Source> { for one in s.sources() { if one.id == id { return .Some(one.clone()) } }; .None }
+pub fn State.source_name(s: State, id: str) -> str { if s.source(id) is .Some(one) { one.name.clone() } else { "" } }
 
-priv fn State.ask(mut s: State, move ask: Ask) { s.is_loading = true; s.failed = false; s.asks.push(move ask) }
-
-pub fn State.show_source(mut s: State, source: nanga.core.Source) {
-    s.source = source
-    s.place = .Books
-    s.books = []
-    s.ask(.Books(source))
+pub fn State.search(mut s: State) {
+    s.typed_at = .None
+    s.turn += 1
+    s.found = []
+    let query = s.query.trim().clone()
+    if query.is_empty() { return }
+    let turn = s.turn
+    for source in s.sources() {
+        s.found.push(Found { source: source.id.clone() })
+        s.asks.push(.Books { turn, source: source.clone(), query: query.clone(), page: 1 })
+    }
+    s.scroll.set("search", nako.ui.Offset {})
 }
 
+pub fn State.show_source(mut s: State, id: str) {
+    s.typed_at = .None
+    s.turn += 1
+    let .Some(source) = s.source(id) else { return }
+    s.browse = Found { source: id.clone() }
+    s.scroll.set("browse", nako.ui.Offset {})
+    let ask = Ask.Books { turn: s.turn, source, query: s.source_query.trim().clone(), page: 1 }
+    s.asks.push(move ask)
+}
+
+/// Asks for more of the source once its end is near.
+pub fn State.more(mut s: State) {
+    if s.browse.waits || !s.browse.more { return }
+    let .Some(source) = s.source(s.browse.source) else { return }
+    s.browse.waits = true
+    s.browse.page += 1
+    let ask = Ask.Books { turn: s.turn, source, query: s.source_query.trim().clone(), page: s.browse.page }
+    s.asks.push(move ask)
+}
+
+/// Searches once typing has stopped for a moment.
+pub fn State.search_soon(mut s: State) {
+    if !(s.typed_at is .Some(at) && s.now > at + 500_000_000) { return }
+    s.is_dirty = true
+    if s.tab is .Search { s.search() } else { let id = s.browse.source.clone(); s.show_source(id) }
+}
+
+pub fn State.go(mut s: State, tab: Tab) {
+    s.tab = tab
+    if tab is .Search { s.wants = "Search every source" }
+    s.reading = .None
+    s.reader = .None
+    if tab is .Browse && s.browse.books.is_empty() { let id = s.browse.source.clone(); s.show_source(id) }
+}
+
+pub fn State.progress(s: State) -> Option<nanga.core.Progress> {
+    let .Some(r) = s.reading else { return .None }
+    for one in s.saved.progress { if one.source == r.source.id && one.book == r.book.id { return .Some(one.clone()) } }
+    .None
+}
+
+/// Keeps where the reader is. The last page finishes the chapter.
+priv fn State.mark(mut s: State) {
+    let .Some(r) = s.reading else { return }
+    let .Some(open) = s.reader else { return }
+    if open.links.is_empty() { return }
+    let chapter = r.about.chapters[open.chapter].clone()
+    let one = s.progress() ?? nanga.core.Progress { source: r.source.id.clone(), book: r.book.id.clone(), chapter: "", title: "" }
+    one.chapter = chapter.id.clone()
+    one.title = chapter.title.clone()
+    one.page = open.page
+    if open.page + 1 >= open.links.len() && !one.done.contains(chapter.id) { one.done.push(chapter.id.clone()) }
+    s.saved.progress.retain { p => p.source != one.source || p.book != one.book }
+    s.saved.progress.insert(0, one) ?? ()
+    s.is_changed = true
+}
+
+/// Opens a chapter, at the page it was left on.
+priv fn State.read(mut s: State, i: u64) {
+    let .Some(r) = s.reading else { return }
+    if i >= r.about.chapters.len() { return }
+    let chapter = r.about.chapters[i].clone()
+    let page: u64 = if s.progress() is .Some(was) && was.chapter == chapter.id && !was.done.contains(chapter.id) { was.page } else { 0 }
+    let strip: Option<bool> = if s.saved.strips.contains(r.source.id) { .Some(true) } else if s.saved.paged.contains(r.source.id) { .Some(false) } else { .None }
+    s.turn += 1
+    s.reader = .Some(Reader { chapter: i, page, strip })
+    let ask = Ask.Pages { turn: s.turn, source: r.source.clone(), chapter }
+    s.asks.push(move ask)
+}
+
+/// How tall a page is in a strip `w` wide. One that isn't here yet is guessed.
+pub fn State.strip_height(s: State, url: str, w: f32) -> f32 { if s.pictures.lookup(url) is .Some(p) && p.w > 0.0 { p.h * w / p.w } else { w * 1.5 } }
+pub fn State.strip_width(s: State) -> f32 { std.f32.min(s.window.w, 800.0) }
+
+/// Moves a strip, stopping at both ends.
+priv fn State.slide(mut s: State, dy: f32) {
+    let .Some(open) = s.reader else { return }
+    if open.links.is_empty() { return }
+    let w = s.strip_width()
+    let (page, into) = (open.page, open.into + dy)
+    while into < 0.0 && page > 0 { page -= 1; into += s.strip_height(open.links[page].url, w) }
+    while page + 1 < open.links.len() && into >= s.strip_height(open.links[page].url, w) { into -= s.strip_height(open.links[page].url, w); page += 1 }
+    if page + 1 == open.links.len() { into = std.f32.min(into, std.f32.max(0.0, s.strip_height(open.links[page].url, w) + 140.0 - s.window.h)) }
+    let moved = page != open.page
+    let next = open.clone()
+    next.page = page
+    next.into = std.f32.max(0.0, into)
+    s.reader = .Some(move next)
+    if moved { s.mark() }
+}
+
+priv fn State.turn_page(mut s: State, ahead: bool) {
+    let .Some(open) = s.reader else { return }
+    if open.strip == .Some(true) { let step = s.window.h * 0.8; s.slide(if ahead { step } else { 0.0 - step }); return }
+    if ahead && open.page + 1 >= open.links.len() { s.next_chapter(); return }
+    if !ahead && open.page == 0 { return }
+    let next = open.clone()
+    next.page = if ahead { open.page + 1 } else { open.page - 1 }
+    s.reader = .Some(move next)
+    s.mark()
+}
+/// The newest chapter comes first, so the next one is before this.
+pub fn State.next_chapter(mut s: State) { if s.reader is .Some(open) && !open.links.is_empty() && open.chapter > 0 { s.read(open.chapter - 1) } }
+
+pub fn State.is_kept(s: State, book: nanga.core.Book) -> bool { s.saved.library.any({ b => b.source == book.source && b.id == book.id }) }
+
 pub fn State.on(mut s: State, msg: Msg) {
+    s.is_dirty = true
     match msg {
-        .From(source) => s.show_source(source),
-        .Open(i) => if i < s.books.len() {
-            s.place = .Chapters
-            s.book = i
-            s.chapters = []
-            let book = s.books[i].id.clone()
-            s.ask(.Chapters { source: s.source, book })
+        .Go(tab) => s.go(tab),
+        .Side => s.side.toggle(),
+        .Typed { key, text } => match key {
+            "query" => { s.query = text.clone(); s.typed_at = .Some(s.now) },
+            "in source" => { s.source_query = text.clone(); s.typed_at = .Some(s.now) },
+            "narrow" => { s.narrow = text.clone(); s.list.active = 0 },
+            "repo" => s.repo = text.clone(),
+            _ => (),
         },
-        .Read(i) => if i < s.chapters.len() {
-            s.place = .Pages
-            s.chapter = i
-            s.pages = []
-            s.page = 0
-            let chapter = s.chapters[i].clone()
-            s.ask(.Pages { source: s.source, chapter })
+        .Enter => match s.over {
+            .Repo => s.on(.AddRepo),
+            .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
+            .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
         },
-        .Turn(ahead) => if ahead { if s.page + 1 < s.pages.len() { s.page += 1 } } else if s.page > 0 { s.page -= 1 },
-        .Back => {
-            s.is_loading = false
-            s.failed = false
-            if s.place is .Pages { s.place = .Chapters } else if s.place is .Chapters { s.place = .Books }
-            // Going back can cut a list off while it loads.
-            if s.place is .Books && s.books.is_empty() { let source = s.source; s.show_source(source) }
+        .Back => if s.over != .Nothing { s.over = .Nothing } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
+        .PickList => { s.over = .Sources; s.narrow = ""; s.list.seeks = true; s.wants = "Find a source" },
+        .Pick(id) => { s.over = .Nothing; s.source_query = ""; s.show_source(id) },
+        .SeeAll(id) => { s.tab = .Browse; s.source_query = s.query.clone(); s.show_source(id) },
+        .Open(book) => if s.source(book.source) is .Some(source) {
+            s.turn += 1
+            s.asks.push(.About { turn: s.turn, source: source.clone(), book: book.id.clone() })
+            s.reading = .Some(Reading { source: source.clone(), book: book.clone() })
+            s.scroll.set("book", nako.ui.Offset {})
+        } else { s.toast = "Install this book's extension again to read it" },
+        .Read(i) => s.read(i),
+        .Keep => if s.reading is .Some(r) {
+            let book = r.book.clone()
+            if s.is_kept(book) { s.saved.library.retain { b => b.source != book.source || b.id != book.id } } else { s.saved.library.insert(0, book) ?? () }
+            s.is_changed = true
         },
+        .Turn(ahead) => s.turn_page(ahead),
+        .Strip(on) => if s.reader is .Some(open) && s.reading is .Some(r) {
+            let next = open.clone()
+            next.strip = .Some(on)
+            next.into = 0.0
+            s.reader = .Some(move next)
+            let id = r.source.id.clone()
+            s.saved.strips.retain { one => one != id }
+            s.saved.paged.retain { one => one != id }
+            if on { s.saved.strips.push(id) } else { s.saved.paged.push(id) }
+            s.is_changed = true
+        },
+        .Scroll { x, y, dx, dy } => if s.reader is .Some(open) { if open.strip == .Some(true) { s.slide(dy) } } else { let _ = s.scroll.wheel(x, y, dx, dy) },
+        .AskRepo => { s.over = .Repo; s.repo = ""; s.wants = "Repository link" },
+        .AddRepo => {
+            let repo = s.repo.trim().clone()
+            if !repo.starts_with("https://") { s.toast = "Paste a link that starts with https://"; return }
+            s.over = .Nothing
+            s.asks.push(.Index { repo })
+        },
+        .DropRepo(repo) => { s.saved.repos.retain { one => one != repo }; s.offers.retain { o => !o.source.id.starts_with("$repo#") }; s.is_changed = true },
+        .Install(id) => for o in s.offers.clone() { if o.source.id == id && !s.installing.contains(id) { s.installing.push(id.clone()); s.asks.push(.Install(o.clone())) } },
+        .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: nanga.core.DEX.clone(), waits: false } }; s.is_changed = true },
+        .Dismiss => s.toast = "",
     }
 }
 
-/// Takes in an answer, unless the reader has moved on since. A picture is left to `take_picture`.
+/// Takes in an answer. A picture is left to `take_picture`.
 pub fn State.hear(mut s: State, news: News) {
+    s.is_dirty = true
     match news {
-        .Books { source, got } => if s.place is .Books && source == s.source { s.is_loading = false; if got is .Some(list) { s.books = list.clone() } else { s.failed = true } },
-        .Chapters { book, got } => if s.place is .Chapters && s.books[s.book].id == book { s.is_loading = false; if got is .Some(list) { s.chapters = list.clone() } else { s.failed = true } },
-        .Pages { chapter, got } => if s.place is .Pages && s.chapters[s.chapter].id == chapter { s.is_loading = false; if got is .Some(list) { s.pages = list.clone() } else { s.failed = true } },
+        .Books { turn, source, got } => {
+            if turn != s.turn { return }
+            for i in 0..s.found.len() { if s.found[i].source == source { s.found[i].waits = false; if got is .Some(g) { s.found[i].books = g.books.clone(); s.found[i].more = g.more } else { s.found[i].failed = true } } }
+            if s.browse.source != source || !s.browse.waits { return }
+            s.browse.waits = false
+            if got is .Some(g) {
+                let was = s.browse.books.len()
+                for b in g.books { if !s.browse.books.any({ o => o.id == b.id }) { s.browse.books.push(b.clone()) } }
+                s.browse.more = g.more && s.browse.books.len() > was
+            } else { s.browse.failed = s.browse.books.is_empty(); s.browse.more = false }
+        },
+        .About { turn, got } => if turn == s.turn && s.reading is .Some(r) {
+            let next = r.clone()
+            next.waits = false
+            if got is .Some(a) { next.about = a.clone() } else { next.failed = true }
+            s.reading = .Some(move next)
+        },
+        .Pages { turn, got } => if turn == s.turn && s.reader is .Some(r) {
+            let next = r.clone()
+            next.waits = false
+            if got is .Some(list) { next.links = list.clone(); if next.page >= list.len() { next.page = 0 } } else { next.failed = true }
+            s.reader = .Some(move next)
+            s.mark()
+        },
+        .Index { repo, got } => if got is .Some(list) {
+            s.offers.retain { o => !o.source.id.starts_with("$repo#") }
+            for o in list { s.offers.push(o.clone()) }
+            if !s.saved.repos.contains(repo) { s.saved.repos.push(repo.clone()); s.is_changed = true }
+        } else if !s.saved.repos.contains(repo) { s.toast = "That link isn't an extension repository" },
+        .Installed { name, got } => {
+            s.installing = [id.clone() for id in s.installing if s.offers.any({ o => o.source.id == id && o.source.name != name })]
+            if got is .Some(source) {
+                s.saved.sources.retain { one => one.id != source.id }
+                s.saved.sources.push(source.clone())
+                s.is_changed = true
+            } else { s.toast = "Couldn't install $name" }
+        },
         .Picture { .. } => (),
     }
 }
 
-/// The pictures to hold: every cover, and while reading, the page with the two after and the one before.
-pub fn State.wanted(s: State) -> Vec<(str, u32)> {
-    let list: Vec<(str, u32)> = []
-    if s.place is .Pages {
-        for i in s.page..std.num.min(s.page + 3, s.pages.len()) { list.push((s.pages[i].clone(), PAGE_W)) }
-        if s.page > 0 { list.push((s.pages[s.page - 1].clone(), PAGE_W)) }
-    }
-    for b in s.books { if !b.cover.is_empty() { list.push((b.cover.clone(), COVER_W)) } }
-    list
-}
-
 pub fn State.take_picture(mut s: State, mut sh: ui.Window, url: str, got: Option<image.Image>) needs { ui.WindowHost } {
-    if !s.pictures.contains(url) { return }
-    let p = if got is .Some(a) { Picture { id: sh.upload_image(a.pixels, a.w.to_u64(), a.h.to_u64()), w: a.w.to_f32(), h: a.h.to_f32() } } else { Picture { failed: true } }
+    let .Some(was) = s.pictures.lookup(url) else { return }
+    s.is_dirty = true
+    let p = if got is .Some(a) { Picture { id: sh.upload_image(a.pixels, a.w.to_u64(), a.h.to_u64()), w: a.w.to_f32(), h: a.h.to_f32(), is_cover: was.is_cover } } else { Picture { failed: true, is_cover: was.is_cover } }
     s.pictures.insert(url.clone(), p)
+    // A long strip comes in tall slices, or in far more of them than a printed chapter has pages.
+    if s.reader is .Some(open) && open.strip.is_none() && p.w > 0.0 && open.links.any({ l => l.url == url }) {
+        let next = open.clone()
+        next.strip = .Some(p.h > p.w * 1.55 || open.links.len() > 60)
+        s.reader = .Some(move next)
+    }
 }
 
-/// Lets go of pictures no longer wanted.
-pub fn State.drop_pictures(mut s: State, mut sh: ui.Window, wanted: Vec<(str, u32)>) needs { ui.WindowHost } {
+priv const MOST_COVERS: u64 = 200
+
+/// Lets go of pictures no longer in view. Covers stay for a while, since they are small.
+pub fn State.drop_pictures(mut s: State, mut sh: ui.Window) needs { ui.WindowHost } {
     let kept: Set<str> = Set.new()
-    for (url, _) in wanted { let _ = kept.insert(url.clone()) }
+    for n in s.needs { let _ = kept.insert(n.link.url.clone()) }
+    let is_full = s.pictures.len() > MOST_COVERS
     for url in s.pictures.keys_view().to_vec() {
         if kept.contains(url) { continue }
-        if s.pictures.remove(url) is .Some(p) { sh.release_image(p.id) }
+        let p = s.pictures.lookup(url) ?? Picture {}
+        if p.is_cover && !is_full && !p.failed { continue }
+        if !p.id.is_none() { sh.release_image(p.id) }
+        let _ = s.pictures.remove(url)
     }
+}
+
+/// The field with the keyboard, by its label.
+pub fn State.focused(mut s: State, label: str) {
+    let now = if s.draft is .Some(own) { own.label.clone() } else { "" }
+    if now == label { return }
+    s.is_dirty = true
+    s.draft = .None
+    for one in s.paper.fields { if one.label == label { s.draft = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
 }
