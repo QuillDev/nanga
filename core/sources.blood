@@ -1,0 +1,14 @@
+/// The sources the app comes with. Everything here is plain data in and out; the app does the asking.
+namespace nanga.core
+
+@derive(Copy, Eq)
+pub enum Source { MangaDex, PepperCarrot }
+
+pub const SOURCES: [Source; 2] = [Source.MangaDex, Source.PepperCarrot]
+
+pub fn Source.name(s: Source) -> str { match s { .MangaDex => "MangaDex", .PepperCarrot => "Pepper & Carrot" } }
+
+pub struct Book { pub id: str, pub title: str, pub cover: str }
+
+/// `pages` is how many there are, when the source says.
+pub struct Chapter { pub id: str, pub title: str, pub pages: u64 }

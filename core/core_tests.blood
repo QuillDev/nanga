@@ -1,0 +1,33 @@
+namespace nanga.core
+
+test "MangaDex books keep the order of the newest chapters and prefer English titles" {
+    let latest = r#"{"data":[{"id":"c1","relationships":[{"id":"g","type":"scanlation_group"},{"id":"b","type":"manga"}]},{"id":"c2","relationships":[{"id":"a","type":"manga"}]},{"id":"c3","relationships":[{"id":"b","type":"manga"}]}]}"#
+    let ids = dex_latest(std.bytes.of_str(latest))?
+    assert(ids == ["b", "a"])
+    let body = r#"{"data":[{"id":"a","attributes":{"title":{"ja-ro":"Neko"},"altTitles":[{"ja":"x"},{"en":"Cat"}]},"relationships":[]},{"id":"b","attributes":{"title":{"ja-ro":"Inu"},"altTitles":[]},"relationships":[{"id":"z","type":"cover_art","attributes":{"fileName":"f.jpg"}}]}]}"#
+    let books = dex_books(std.bytes.of_str(body), ids)?
+    assert(books[0].title == "Inu")
+    assert(books[0].cover == "https://uploads.mangadex.org/covers/b/f.jpg.512.jpg")
+    assert(books[1].title == "Cat")
+}
+
+test "MangaDex chapters without a number are oneshots" {
+    let body = r#"{"data":[{"id":"x","attributes":{"chapter":"2","title":"Rain","pages":9}},{"id":"y","attributes":{"chapter":null,"title":null,"pages":1}}],"total":2}"#
+    let (list, total) = dex_chapters(std.bytes.of_str(body))?
+    assert(total == 2)
+    assert(list[0].title == "Chapter 2: Rain")
+    assert(list[1].title == "Oneshot")
+}
+
+test "MangaDex pages come from the server it names" {
+    let body = r#"{"baseUrl":"https:\/\/s.example","chapter":{"hash":"h","data":["1.jpg","2.png"],"dataSaver":[]}}"#
+    assert(dex_pages(std.bytes.of_str(body))? == ["https://s.example/data/h/1.jpg", "https://s.example/data/h/2.png"])
+}
+
+test "Pepper & Carrot episodes start with their title strip" {
+    let list = pepper_chapters(std.bytes.of_str(r#"[{"name":"ep01_Potion-of-Flight","total_pages":4,"translated_languages":["en"]}]"#))?
+    assert(list[0].title == "Episode 01: Potion of Flight")
+    let pages = pepper_pages(list[0])
+    assert(pages.len() == 5)
+    assert(pages[0].ends_with("ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P00.jpg"))
+}

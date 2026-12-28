@@ -1,0 +1,82 @@
+/// Asking the sources, away from the window so a slow one can't hold it up.
+namespace nanga.desktop
+
+pub enum Ask {
+    Books(nanga.core.Source),
+    Chapters { source: nanga.core.Source, book: str },
+    Pages { source: nanga.core.Source, chapter: nanga.core.Chapter },
+    Picture { url: str, w: u32 },
+}
+
+/// `.None` when it couldn't be read.
+pub enum News {
+    Books { source: nanga.core.Source, got: Option<Vec<nanga.core.Book>> },
+    Chapters { book: str, got: Option<Vec<nanga.core.Chapter>> },
+    Pages { chapter: str, got: Option<Vec<str>> },
+    Picture { url: str, got: Option<image.Image> },
+}
+
+priv const MOST_BYTES: u64 = 67_108_864
+/// The tallest picture every graphics card takes.
+priv const MOST_H: f64 = 8192.0
+
+priv fn fetch(url: str) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    let plain = http.ClientRequest.get(url).with_max_response_bytes(MOST_BYTES).with_timeout(http.ClientTimeout { total_ms: 30_000 })
+    let r = (try http.ClientRequest.with_header(move plain, "User-Agent", "nanga/0.1")).ok()?
+    let a = (try nako_tls.ask(r)).ok()?
+    if a.status == 200 { .Some(a.body.clone()) } else { .None }
+}
+
+priv fn books(source: nanga.core.Source) -> Option<Vec<nanga.core.Book>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    if source is .PepperCarrot { return .Some(nanga.core.pepper_books()) }
+    let latest = fetch(nanga.core.dex_latest_url())?
+    let ids = (try nanga.core.dex_latest(latest.view_of())).ok()?
+    if ids.is_empty() { return .Some([]) }
+    let found = fetch(nanga.core.dex_books_url(ids))?
+    (try nanga.core.dex_books(found.view_of(), ids)).ok()
+}
+
+priv fn chapters(source: nanga.core.Source, book: str) -> Option<Vec<nanga.core.Chapter>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    if source is .PepperCarrot {
+        let body = fetch(nanga.core.pepper_chapters_url())?
+        return (try nanga.core.pepper_chapters(body.view_of())).ok()
+    }
+    let all: Vec<nanga.core.Chapter> = []
+    let from: u64 = 0
+    loop {
+        let body = fetch(nanga.core.dex_chapters_url(book, from))?
+        let (some, total) = (try nanga.core.dex_chapters(body.view_of())).ok()?
+        for c in some { all.push(c.clone()) }
+        from += nanga.core.FEED_STEP
+        if some.is_empty() || from >= total { return .Some(all) }
+    }
+}
+
+priv fn pages(source: nanga.core.Source, chapter: nanga.core.Chapter) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    if source is .PepperCarrot { return .Some(nanga.core.pepper_pages(chapter)) }
+    let body = fetch(nanga.core.dex_pages_url(chapter.id))?
+    (try nanga.core.dex_pages(body.view_of())).ok()
+}
+
+/// No wider than `w`.
+priv fn picture(url: str, w: u32) -> Option<image.Image> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    let bytes = fetch(url)?
+    let a = (try image.decode(bytes.view_of(), image.Caps {})).ok()?
+    if a.w == 0 || a.h == 0 { return .None }
+    let scale = std.num.min(w.to_f64() / a.w.to_f64(), MOST_H / a.h.to_f64())
+    if scale >= 1.0 { return .Some(a) }
+    (try image.resize(a, std.num.max((a.w.to_f64() * scale).to_u32(), 1), std.num.max((a.h.to_f64() * scale).to_u32(), 1))).ok()
+}
+
+/// Answers until `asks` closes.
+pub fn answer(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Tls, http.HostLookup } {
+    while (try asks.recv()).ok() is .Some(ask) {
+        let said = match ask {
+            .Books(source) => News.Books { source, got: books(source) },
+            .Chapters { source, book } => News.Chapters { book: book.clone(), got: chapters(source, book) },
+            .Pages { source, chapter } => News.Pages { chapter: chapter.id.clone(), got: pages(source, chapter) },
+            .Picture { url, w } => News.Picture { url: url.clone(), got: picture(url, w) },
+        }
+        let _ = news.send(move said)
+    }
+}

@@ -1,0 +1,74 @@
+namespace nanga.desktop
+
+priv const WORKERS: u64 = 4
+
+/// The fonts come beside the program. `NANGA_FONTS` points somewhere else.
+priv fn font_folder() -> str needs { std.sys.Env, std.sys.Fs, nako.native.Files } {
+    std.sys.Env.var("NANGA_FONTS") ?? std.path.join(nako.native.asset_folder(nako.native.config_root()), "fonts")
+}
+
+priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, nako.native.Files, std.sys.Env, std.sys.Fs } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_idle_wait_ms(30)
+    let fonts = font_folder()
+    r.font(SANS, "$fonts/Inter-Regular.ttf")
+    r.font(SANS_BOLD, "$fonts/Inter-SemiBold.ttf")
+    let s = State {}
+    s.show_source(.MangaDex)
+    let busy: u64 = 0
+    loop {
+        let going = r.next(mut s,
+            { _s, mut sh => sh.window_with(ui.app.MAIN, "nanga", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1000.0, h: 800.0 }, min: .Some(ui.app.Size { w: 420.0, h: 400.0 }) } }) },
+            { _id, s, mut v => draw(s, mut v) },
+            { _id, mut s, move msg, mut _c => s.on(msg) })
+        if !going { return 0 }
+        if !r.is_open(ui.app.MAIN) { return 2 }
+        for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
+        let changed = false
+        let wanted = s.wanted()
+        let _ = r.with_window(ui.app.MAIN) { mut sh =>
+            s.drop_pictures(mut sh, wanted)
+            while news.try_recv() is .Ok(n) {
+                changed = true
+                if n is .Picture { url, got } { busy -= 1; s.take_picture(mut sh, url, got) } else { s.hear(n) }
+            }
+        }
+        // A few at a time, so turning a page never waits behind a list of covers.
+        for (url, w) in wanted {
+            if busy >= WORKERS - 1 { break }
+            if s.pictures.contains(url) { continue }
+            s.pictures.insert(url.clone(), Picture {})
+            busy += 1
+            let _ = asks.send(.Picture { url: url.clone(), w })
+        }
+        if changed { r.invalidate_all() }
+    }
+}
+
+priv fn start() -> u8 needs { ui.WindowHost, nako.native.Files, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks, http.Tls, http.HostLookup } {
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move asks)
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move news)
+    scope {
+        let one = fork { answer(asks, news) }
+        let two = fork { answer(asks, news) }
+        let three = fork { answer(asks, news) }
+        let four = fork { answer(asks, news) }
+        let stop = std.tasks.scope_token()
+        let code = run(asks, news)
+        asks.close()
+        stop.cancel()
+        one.join_ok()
+        two.join_ok()
+        three.join_ok()
+        four.join_ok()
+        code
+    }
+}
+
+pub fn main() -> u8 { provide { std.Unsafe } { provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, nako.native.Host, nako_tls.Native, nako_tls.C.Live(nako_tls.contexts(false)) } {
+    // Windows checks certificates against its own store.
+    if std.os.target() is .Windows { provide { http.tls.Live } { start() } } else { provide { nako_tls.OpenSsl("") } { start() } }
+} } }

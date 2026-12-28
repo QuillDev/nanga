@@ -1,0 +1,104 @@
+namespace nanga.desktop
+
+@derive(Copy)
+pub enum Msg { From(nanga.core.Source), Open(u64), Read(u64), Turn(bool), Back }
+
+@derive(Copy, Eq)
+pub enum Place { Books, Chapters, Pages }
+
+/// `id` is none while it loads, and stays so when `failed`.
+@derive(Copy)
+pub struct Picture { pub id: ui.ImageId = ui.ImageId.none(), pub w: f32 = 0.0, pub h: f32 = 0.0, pub failed: bool = false }
+
+pub struct State {
+    pub place: Place = .Books
+    pub source: nanga.core.Source = .MangaDex
+    pub books: Vec<nanga.core.Book> = []
+    pub book: u64 = 0
+    pub chapters: Vec<nanga.core.Chapter> = []
+    pub chapter: u64 = 0
+    pub pages: Vec<str> = []
+    pub page: u64 = 0
+    pub is_loading: bool = false
+    pub failed: bool = false
+    pub pictures: Map<str, Picture> = Map.new()
+    pub asks: Vec<Ask> = []
+}
+
+pub const COVER_W: u32 = 320
+pub const PAGE_W: u32 = 1600
+
+priv fn State.ask(mut s: State, move ask: Ask) { s.is_loading = true; s.failed = false; s.asks.push(move ask) }
+
+pub fn State.show_source(mut s: State, source: nanga.core.Source) {
+    s.source = source
+    s.place = .Books
+    s.books = []
+    s.ask(.Books(source))
+}
+
+pub fn State.on(mut s: State, msg: Msg) {
+    match msg {
+        .From(source) => s.show_source(source),
+        .Open(i) => if i < s.books.len() {
+            s.place = .Chapters
+            s.book = i
+            s.chapters = []
+            let book = s.books[i].id.clone()
+            s.ask(.Chapters { source: s.source, book })
+        },
+        .Read(i) => if i < s.chapters.len() {
+            s.place = .Pages
+            s.chapter = i
+            s.pages = []
+            s.page = 0
+            let chapter = s.chapters[i].clone()
+            s.ask(.Pages { source: s.source, chapter })
+        },
+        .Turn(ahead) => if ahead { if s.page + 1 < s.pages.len() { s.page += 1 } } else if s.page > 0 { s.page -= 1 },
+        .Back => {
+            s.is_loading = false
+            s.failed = false
+            if s.place is .Pages { s.place = .Chapters } else if s.place is .Chapters { s.place = .Books }
+            // Going back can cut a list off while it loads.
+            if s.place is .Books && s.books.is_empty() { let source = s.source; s.show_source(source) }
+        },
+    }
+}
+
+/// Takes in an answer, unless the reader has moved on since. A picture is left to `take_picture`.
+pub fn State.hear(mut s: State, news: News) {
+    match news {
+        .Books { source, got } => if s.place is .Books && source == s.source { s.is_loading = false; if got is .Some(list) { s.books = list.clone() } else { s.failed = true } },
+        .Chapters { book, got } => if s.place is .Chapters && s.books[s.book].id == book { s.is_loading = false; if got is .Some(list) { s.chapters = list.clone() } else { s.failed = true } },
+        .Pages { chapter, got } => if s.place is .Pages && s.chapters[s.chapter].id == chapter { s.is_loading = false; if got is .Some(list) { s.pages = list.clone() } else { s.failed = true } },
+        .Picture { .. } => (),
+    }
+}
+
+/// The pictures to hold: every cover, and while reading, the page with the two after and the one before.
+pub fn State.wanted(s: State) -> Vec<(str, u32)> {
+    let list: Vec<(str, u32)> = []
+    if s.place is .Pages {
+        for i in s.page..std.num.min(s.page + 3, s.pages.len()) { list.push((s.pages[i].clone(), PAGE_W)) }
+        if s.page > 0 { list.push((s.pages[s.page - 1].clone(), PAGE_W)) }
+    }
+    for b in s.books { if !b.cover.is_empty() { list.push((b.cover.clone(), COVER_W)) } }
+    list
+}
+
+pub fn State.take_picture(mut s: State, mut sh: ui.Window, url: str, got: Option<image.Image>) needs { ui.WindowHost } {
+    if !s.pictures.contains(url) { return }
+    let p = if got is .Some(a) { Picture { id: sh.upload_image(a.pixels, a.w.to_u64(), a.h.to_u64()), w: a.w.to_f32(), h: a.h.to_f32() } } else { Picture { failed: true } }
+    s.pictures.insert(url.clone(), p)
+}
+
+/// Lets go of pictures no longer wanted.
+pub fn State.drop_pictures(mut s: State, mut sh: ui.Window, wanted: Vec<(str, u32)>) needs { ui.WindowHost } {
+    let kept: Set<str> = Set.new()
+    for (url, _) in wanted { let _ = kept.insert(url.clone()) }
+    for url in s.pictures.keys_view().to_vec() {
+        if kept.contains(url) { continue }
+        if s.pictures.remove(url) is .Some(p) { sh.release_image(p.id) }
+    }
+}

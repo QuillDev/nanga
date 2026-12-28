@@ -1,0 +1,95 @@
+namespace nanga.desktop
+
+pub const SANS: u8 = ui.FACE_USER
+pub const SANS_BOLD: u8 = ui.FACE_USER + 1
+
+priv const BAR_H: f32 = 52.0
+priv const CARD_W: f32 = 160.0
+priv const COVER_H: f32 = 228.0
+priv const GAP: f32 = 20.0
+priv const PAD: f32 = 24.0
+
+priv fn ink(rgb: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(nako.ui.Theme.dark().rgb(rgb), 1.0)) }
+
+priv fn note(mut v: ui.View<Msg>, text: str) { v.text("note", text, v.style(ui.Style { color: ink(nako.ui.GREY), font: ui.Font.sized(14.0, SANS), pad: ui.Insets.all(PAD) })) }
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, is_on: bool, msg: Msg) {
+    nako.ui.action(mut v, key, label, 32.0, ui.Style { bg: if is_on { ink(nako.ui.FILL) } else { .Some(ui.Color.clear()) }, hover_bg: ink(nako.ui.HOVER), color: ink(nako.ui.INK), radius: 16.0, pad: ui.Insets.xy(14.0, 0.0), font: ui.Font.sized(13.0, SANS_BOLD) }, true, msg)
+}
+
+priv fn draw_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        if s.place is .Books {
+            for source in nanga.core.SOURCES { button(mut v, source.name(), source.name(), source == s.source, .From(source)) }
+            return
+        }
+        button(mut v, "back", "Back", false, .Back)
+        let title = if s.place is .Chapters { s.books[s.book].title.clone() } else { s.chapters[s.chapter].title.clone() }
+        v.text_box("title", title, .Fill, .Fixed(22.0), v.style(ui.Style { color: ink(nako.ui.INK), font: ui.Font.sized(14.0, SANS_BOLD) }))
+        if s.place is .Pages && !s.pages.is_empty() { v.text("at", "${s.page + 1} / ${s.pages.len()}", v.style(ui.Style { color: ink(nako.ui.GREY), font: ui.Font.sized(13.0, SANS) })) }
+    }
+}
+
+priv fn draw_books(s: State, mut v: ui.View<Msg>) {
+    let across = std.num.max(((v.width() - PAD * 2.0 + GAP) / (CARD_W + GAP)).to_u64(), 1)
+    v.scroll("books ${s.source.name()}", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(PAD) }) { mut v =>
+        let words = v.style(ui.Style { color: ink(nako.ui.INK), font: ui.Font.sized(13.0, SANS) })
+        for row in 0..(s.books.len() + across - 1) / across {
+            v.row_ix(row, ui.Box { h: .Fixed(COVER_H + 28.0), gap: GAP }) { mut v =>
+                for i in row * across..std.num.min((row + 1) * across, s.books.len()) {
+                    let b = s.books[i].clone()
+                    v.col_ix(i, ui.Box { w: .Fixed(CARD_W), h: .Fill, gap: 8.0 }) { mut v =>
+                        nako.ui.press_over(mut v, "cover", b.title, ui.Box { w: .Fixed(CARD_W), h: .Fixed(COVER_H), align: .Center, justify: .Center }, ui.Style { bg: ink(nako.ui.FILL), hover_bg: .Some(ui.Color.from_rgb(0xffffff, 0.12)), radius: 6.0 }, true, Msg.Open(i)) { mut v =>
+                            let p = s.pictures.lookup(b.cover) ?? Picture {}
+                            if !p.id.is_none() {
+                                let scale = std.num.min(CARD_W / p.w, COVER_H / p.h)
+                                v.image_styled("art", ui.Size { w: p.w * scale, h: p.h * scale }, p.id, v.style(ui.Style { radius: 6.0 }))
+                            }
+                        }
+                        v.text_box("title", b.title, .Fill, .Fixed(20.0), words)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_chapters(s: State, mut v: ui.View<Msg>) {
+    v.scroll("chapters ${s.books[s.book].id}", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        for i in 0..s.chapters.len() {
+            v.row_ix(i, ui.Box { h: .Fixed(40.0) }) { mut v =>
+                nako.ui.menu_item(mut v, "read", s.chapters[i].title, nako.ui.Icon {}, 40.0, ui.Style { hover_bg: ink(nako.ui.FILL), color: ink(nako.ui.INK), radius: 6.0, pad: ui.Insets.xy(12.0, 0.0), font: ui.Font.sized(14.0, SANS) }, Msg.Read(i))
+            }
+        }
+    }
+}
+
+/// A page fits the window. A long strip fills the width instead, and scrolls.
+priv fn draw_page(s: State, mut v: ui.View<Msg>) {
+    let p = s.pictures.lookup(s.pages[s.page]) ?? Picture {}
+    if p.id.is_none() { note(mut v, if p.failed { "Can't load this page" } else { "Loading" }); return }
+    let (w, h) = (v.width(), v.height() - BAR_H)
+    let is_strip = p.h > p.w * 2.5
+    let scale = if is_strip { std.num.min(w, 800.0) / p.w } else { std.num.min(w / p.w, h / p.h) }
+    v.scroll("page ${s.pages[s.page]}", ui.Box { h: .Fill }) { mut v =>
+        v.row("middle", ui.Box { justify: .Center }) { mut v => v.image("art", ui.Size { w: p.w * scale, h: p.h * scale }, p.id) }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Back)
+    if s.place is .Pages {
+        v.key(.Right, ui.Mods {}, .Turn(true))
+        v.key(.Left, ui.Mods {}, .Turn(false))
+    }
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: ink(nako.ui.PAPER) }) }) { mut v =>
+        draw_bar(s, mut v)
+        if s.failed { note(mut v, "Can't reach ${s.source.name()}"); return }
+        if s.is_loading { note(mut v, "Loading"); return }
+        match s.place {
+            .Books => draw_books(s, mut v),
+            .Chapters => if s.chapters.is_empty() { note(mut v, "No chapters") } else { draw_chapters(s, mut v) },
+            .Pages => if s.pages.is_empty() { note(mut v, "No pages") } else { draw_page(s, mut v) },
+        }
+    }
+}

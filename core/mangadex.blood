@@ -1,0 +1,90 @@
+/// MangaDex's public API.
+namespace nanga.core
+
+priv const API: str = "https://api.mangadex.org"
+pub const FEED_STEP: u64 = 500
+
+/// The newest chapters that can be read here. Many popular books only link to other sites.
+pub fn dex_latest_url() -> str { "$API/chapter?limit=100&translatedLanguage[]=en&contentRating[]=safe&includeExternalUrl=0&order[readableAt]=desc" }
+
+/// The books those chapters are from, each once and newest first.
+pub fn dex_latest(body: [u8]) -> Vec<str> fails { std.json.Bad } {
+    let ids: Vec<str> = []
+    let all = std.json.Cursor.new(body).field("data")?
+    while all.next_elem()? is .Some(one) {
+        let links = one.field("relationships")?
+        while links.next_elem()? is .Some(link) {
+            if link.field("type")?.as_str()? != "manga" { continue }
+            let id = link.field("id")?.as_str()?
+            if !ids.contains(id) { ids.push(id.clone()) }
+        }
+    }
+    ids
+}
+
+pub fn dex_books_url(ids: Vec<str>) -> str {
+    let url = "$API/manga?limit=100&includes[]=cover_art&contentRating[]=safe"
+    for id in ids { url.push("&ids[]=$id") }
+    url
+}
+
+/// English when there is one, or whichever comes first.
+priv fn dex_title(about: std.json.Cursor) -> str fails { std.json.Bad } {
+    let title = about.field("title")?
+    if title.opt_str("en")? is .Some(t) { return t }
+    if about.opt_field("altTitles")? is .Some(found) {
+        let others = found
+        while others.next_elem()? is .Some(one) { if one.opt_str("en")? is .Some(t) { return t } }
+    }
+    if title.next_field()? is .Some(f) { return f.value.as_str()? }
+    "Untitled"
+}
+
+/// In the order of `ids`.
+pub fn dex_books(body: [u8], ids: Vec<str>) -> Vec<Book> fails { std.json.Bad } {
+    let found: Map<str, Book> = Map.new()
+    let all = std.json.Cursor.new(body).field("data")?
+    while all.next_elem()? is .Some(one) {
+        let id = one.field("id")?.as_str()?
+        let cover = ""
+        let links = one.field("relationships")?
+        while links.next_elem()? is .Some(link) {
+            if link.field("type")?.as_str()? != "cover_art" { continue }
+            if link.opt_field("attributes")? is .Some(art) { cover = "https://uploads.mangadex.org/covers/$id/${art.field("fileName")?.as_str()?}.512.jpg" }
+        }
+        let title = dex_title(one.field("attributes")?)?
+        found.insert(id.clone(), Book { id, title, cover })
+    }
+    let books: Vec<Book> = []
+    for id in ids { if found.remove(id) is .Some(b) { books.push(b) } }
+    books
+}
+
+pub fn dex_chapters_url(book: str, from: u64) -> str { "$API/manga/$book/feed?limit=$FEED_STEP&offset=$from&translatedLanguage[]=en&contentRating[]=safe&includeExternalUrl=0&order[chapter]=asc" }
+
+/// One step of a book's chapters, and how many there are in all.
+pub fn dex_chapters(body: [u8]) -> (Vec<Chapter>, u64) fails { std.json.Bad } {
+    let top = std.json.Cursor.new(body)
+    let list: Vec<Chapter> = []
+    let all = top.field("data")?
+    while all.next_elem()? is .Some(one) {
+        let about = one.field("attributes")?
+        let title = if about.opt_str("chapter")? is .Some(n) { "Chapter $n" } else { "Oneshot" }
+        if about.opt_str("title")? is .Some(t) && !t.is_empty() { title.push(": $t") }
+        list.push(Chapter { id: one.field("id")?.as_str()?, title, pages: about.u64_or("pages", 0)? })
+    }
+    (list, top.field("total")?.as_u64()?)
+}
+
+pub fn dex_pages_url(chapter: str) -> str { "$API/at-home/server/$chapter" }
+
+pub fn dex_pages(body: [u8]) -> Vec<str> fails { std.json.Bad } {
+    let top = std.json.Cursor.new(body)
+    let base = top.field("baseUrl")?.as_str()?
+    let chapter = top.field("chapter")?
+    let hash = chapter.field("hash")?.as_str()?
+    let pages: Vec<str> = []
+    let files = chapter.field("data")?
+    while files.next_elem()? is .Some(f) { pages.push("$base/data/$hash/${f.as_str()?}") }
+    pages
+}

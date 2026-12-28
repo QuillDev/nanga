@@ -1,0 +1,29 @@
+/// Pepper & Carrot by David Revoy, a free webcomic (CC BY 4.0).
+namespace nanga.core
+
+priv const ROOT: str = "https://www.peppercarrot.com/0_sources"
+
+pub fn pepper_books() -> Vec<Book> { [Book { id: "pepper-carrot", title: "Pepper & Carrot", cover: "$ROOT/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01.jpg" }] }
+
+pub fn pepper_chapters_url() -> str { "$ROOT/episodes.json" }
+
+/// Folders are named like `ep01_Potion-of-Flight`.
+pub fn pepper_chapters(body: [u8]) -> Vec<Chapter> fails { std.json.Bad } {
+    let list: Vec<Chapter> = []
+    let all = std.json.Cursor.new(body)
+    while all.next_elem()? is .Some(one) {
+        let id = one.field("name")?.as_str()?
+        if id.len() < 6 || !id.starts_with("ep") { continue }
+        let name = id[5..id.len()].clone().replace("-", " ")
+        let title = "Episode ${id[2..4]}: $name"
+        // The title strip is page 0, which the count leaves out.
+        list.push(Chapter { id, title, pages: one.field("total_pages")?.as_u64()? + 1 })
+    }
+    list
+}
+
+pub fn pepper_pages(c: Chapter) -> Vec<str> {
+    let pages: Vec<str> = []
+    for i in 0..c.pages { pages.push("$ROOT/${c.id}/low-res/en_Pepper-and-Carrot_by-David-Revoy_E${c.id[2..4]}P${if i < 10 { "0" } else { "" }}$i.jpg") }
+    pages
+}

@@ -1,0 +1,3 @@
+[submodule "nako-native"]
+	path = nako-native
+	url = https://github.com/QuillDev/nako-native.git

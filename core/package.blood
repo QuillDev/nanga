@@ -1,0 +1,2 @@
+/// Where books come from, and how to read what each source answers.
+Package { name: "nanga.core" }
