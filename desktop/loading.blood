@@ -15,6 +15,8 @@ pub enum Ask {
     Match { source: str, book: str, title: str },
     /// Tells AniList how far a book is read.
     Sync { token: str, source: str, book: str, media: u64, read_to: u64 },
+    /// Trades what this device knows with the reader's own server.
+    Share { server: nanga.core.Server, body: str },
 }
 
 pub enum Synced { Sent, SignedOut, Failed }
@@ -30,6 +32,7 @@ pub enum News {
     SignedIn(Option<nanga.core.Account>),
     Matched { source: str, book: str, got: Option<Vec<nanga.core.Entry>> },
     Synced { source: str, book: str, read_to: u64, how: Synced },
+    Shared { server: nanga.core.Server, how: Synced, got: Option<nanga.core.Shared> },
 }
 
 pub bundle Web = { nanga.engine.Online, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
@@ -151,6 +154,21 @@ priv fn anilist(token: str, body: str) -> Told needs { nanga.engine.Online } {
     if got.status == 401 || (got.status == 400 && text.contains("Invalid token")) { .SignedOut } else { .Failed }
 }
 
+priv fn share(server: nanga.core.Server, body: str) -> News needs { nanga.engine.Online } {
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("User-Agent", "nanga/0.2"), ("Authorization", "Bearer ${server.code}")]
+    let jar = nanga.engine.Jar.new()
+    let ask = nanga.engine.Ask { method: "POST", url: "${server.url}/sync", headers, body: .Str(body.clone()), follow: false, timeout_ms: 30_000, most: 16_777_216 }
+    // The reader typed this address, so it may be a machine at home.
+    let sent = (try nanga.engine.ask_web(ask, mut jar, nanga.engine.Site { program: "", source_private: true })).ok()
+    let how: Synced = .Failed
+    let got: Option<nanga.core.Shared> = .None
+    if sent is .Some(g) {
+        if g.status == 401 { how = .SignedOut }
+        if g.status == 200 { got = (try std.json.decode<nanga.core.Shared>(std.text.from_utf8_lossy(g.body))).ok(); if got.is_some() { how = .Sent } }
+    }
+    News.Shared { server: server.clone(), how, got }
+}
+
 /// Reads what AniList has first, so progress never goes back.
 priv fn sync(token: str, media: u64, read_to: u64) -> Synced needs { nanga.engine.Online } {
     let now = match anilist(token, nanga.core.listed_ask(media)) { .Body(b) => nanga.core.listed(b) ?? return .Failed, .SignedOut => return .SignedOut, .Failed => return .Failed }
@@ -169,6 +187,7 @@ pub fn answer_one(program: str, ask: Ask) -> News needs { Web } {
         .SignIn(account) => News.SignedIn(match anilist(account.token, nanga.core.viewer_ask()) { .Body(b) => if nanga.core.viewer_name(b) is .Some(name) { .Some(nanga.core.Account { name, ..account.clone() }) } else { .None }, _ => .None }),
         .Match { source, book, title } => News.Matched { source: source.clone(), book: book.clone(), got: match anilist("", nanga.core.search_ask(title)) { .Body(b) => nanga.core.entries(b), _ => .None } },
         .Sync { token, source, book, media, read_to } => News.Synced { source: source.clone(), book: book.clone(), read_to, how: sync(token, media, read_to) },
+        .Share { server, body } => share(server, body),
         .Install(offer) => News.Installed { name: offer.source.name.clone(), got: install(program, offer) },
     }
 }

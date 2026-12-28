@@ -10,10 +10,11 @@ pub enum Msg {
     Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
     Step(u64), Welcomed, Connect, Disconnect, PickEntry, Track(u64),
+    AskServer, AddServer, DropServer,
 }
 
 @derive(Copy, Eq)
-pub enum Over { Nothing, Sources, Repo, Entries }
+pub enum Over { Nothing, Sources, Repo, Entries, Server }
 
 /// One source's answer to a search, or the one being browsed.
 pub struct Found { pub source: str, pub books: Vec<nanga.core.Book> = [], pub page: u64 = 1, pub more: bool = false, pub waits: bool = true, pub failed: bool = false }
@@ -94,6 +95,13 @@ pub struct State {
     pub entries: Option<Vec<nanga.core.Entry>> = .None
     pub is_syncing: bool = false
     pub sync_at: u64 = 0
+    pub server_url: str = ""
+    pub server_code: str = ""
+    pub is_sharing: bool = false
+    /// When to look for changes to share, when it last did, and what the server was last known to have.
+    pub share_at: u64 = 0
+    pub shared_at: u64 = 0
+    pub last_shared: str = ""
 }
 
 /// Too narrow for a sidebar.
@@ -232,6 +240,8 @@ pub fn State.next_chapter(mut s: State) {
 /// Whether something slides or fades, so the next frame should come at once.
 pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .Some(_) || s.is_dirty }
 
+priv fn State.is_joining(s: State, server: nanga.core.Server) -> bool { nanga.core.server_at(s.server_url, s.server_code) is .Some(own) && own.url == server.url && own.code == server.code }
+
 pub fn State.tracked(s: State, source: str, book: str) -> Option<nanga.core.Tracked> { for t in s.saved.tracked { if t.source == source && t.book == book { return .Some(t.clone()) } }; .None }
 priv fn State.track(mut s: State, source: str, book: str, media: u64, title: str) {
     s.saved.tracked.retain { t => t.source != source || t.book != book }
@@ -280,6 +290,17 @@ pub fn State.send_progress(mut s: State) {
     }
 }
 
+/// Shares changes soon after they are made, and looks for other devices' every five minutes.
+pub fn State.share(mut s: State) {
+    if s.is_sharing || s.now < s.share_at { return }
+    let .Some(server) = s.saved.server else { return }
+    s.share_at = s.now + 15_000_000_000
+    let body = std.json.encode(nanga.core.shared(s.saved))
+    if body == s.last_shared && s.now < s.shared_at + 300_000_000_000 { return }
+    s.is_sharing = true
+    s.asks.push(.Share { server: server.clone(), body })
+}
+
 priv fn bar_id(key: str) -> ui.Id { ui.Id.root().child(key) }
 
 /// Moves the page whose scrollbar is held, and fades bars at rest. Fingers need none.
@@ -307,10 +328,13 @@ pub fn State.on(mut s: State, msg: Msg) {
             "in source" => { s.source_query = text.clone(); s.typed_at = .Some(s.now) },
             "narrow" => { s.narrow = text.clone(); s.list.active = 0 },
             "repo" => s.repo = text.clone(),
+            "server" => s.server_url = text.clone(),
+            "code" => s.server_code = text.clone(),
             _ => (),
         },
         .Enter => match s.over {
             .Repo => s.on(.AddRepo),
+            .Server => s.on(.AddServer),
             .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
             .Entries => (),
             .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
@@ -360,6 +384,13 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: nanga.core.DEX.clone(), waits: false } }; s.is_changed = true },
         .Dismiss => s.toast = "",
         .Step(n) => s.step = n,
+        .AskServer => { s.over = .Server; s.server_url = ""; s.server_code = ""; s.wants = "Server address" },
+        .AddServer => if s.is_sharing { return } else if nanga.core.server_at(s.server_url, s.server_code) is .Some(server) {
+            s.over = .Nothing
+            s.is_sharing = true
+            s.asks.push(.Share { server, body: std.json.encode(nanga.core.shared(s.saved)) })
+        } else { s.toast = "Use an https:// address and the code from your server" },
+        .DropServer => { s.saved.server = .None; s.last_shared = ""; s.is_changed = true },
         .Welcomed => { s.saved.welcomed = true; s.is_changed = true; s.tab = .Search },
         .Connect => { s.saved.connecting = true; s.is_changed = true; s.link = nanga.core.sign_in_url(s.client) },
         .Disconnect => s.sign_out(),
@@ -436,6 +467,25 @@ pub fn State.hear(mut s: State, news: News) {
             let found = got ?? []
             s.entries = .Some(found.clone())
             if s.over != .Entries && got.is_some() && s.tracked(source, book).is_none() && nanga.core.sure_match(r.book.title, found) is .Some(e) { s.track(source, book, e.media, e.title) }
+        },
+        .Shared { server, how, got } => {
+            s.is_sharing = false
+            let is_new = s.saved.server.is_none()
+            s.share_at = s.now + if how is .Failed { 60_000_000_000u64 } else { 15_000_000_000 }
+            match how {
+                .Sent => if got is .Some(from) {
+                    // An answer that comes after the reader disconnected is dropped.
+                    if is_new && !s.is_joining(server) { return }
+                    s.saved.server = .Some(server.clone())
+                    nanga.core.take_shared(mut s.saved, from)
+                    s.last_shared = std.json.encode(from)
+                    s.shared_at = s.now
+                    s.is_changed = true
+                    if is_new { s.toast = "Syncing with your server"; s.server_code = "" }
+                },
+                .SignedOut => { s.saved.server = .None; s.is_changed = true; s.toast = "Your sync server didn't accept that code" },
+                .Failed => if is_new { s.toast = "Can't reach that sync server" },
+            }
         },
         .Synced { source, book, read_to, how } => {
             s.is_syncing = false

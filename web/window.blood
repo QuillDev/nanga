@@ -58,11 +58,12 @@ priv fn send(ask: nanga.desktop.Ask) needs { Browser } {
 }
 
 @export("native_turn")
-pub fn turn(id: u64) -> u32 {
+pub fn turn(id: u64, wall: u32) -> u32 {
     provide { nako.native.Window, nanga.desktop.Phone.Absent, Browser } {
         let page = std.hot.box_take<Page>(id)
         let heard = std.mem.replace(mut page.heard, [])
         heard.reverse()
+        page.state.wall = wall.to_u64()
         let now = ui.WindowHost.now_ns()
         let ended = page.state.turn_window(mut page.runner, { => now }, { => (try heard.pop()).ok() })
         for ask in std.mem.replace(mut page.state.asks, []) { send(ask) }

@@ -65,7 +65,7 @@ pub fn layout_of(layouts: Vec<Layout>, source: str, book: str, about: About) -> 
 
 /// What is kept between runs. `connecting` is set while the reader is off signing in to AniList.
 @derive(std.Json)
-pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub anilist: Option<Account> = .None, pub tracked: Vec<Tracked> = [], pub welcomed: bool = false, pub connecting: bool = false, pub removed: Vec<Removed> = [] }
+pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub anilist: Option<Account> = .None, pub tracked: Vec<Tracked> = [], pub welcomed: bool = false, pub connecting: bool = false, pub removed: Vec<Removed> = [], pub server: Option<Server> = .None }
 
 pub fn language(code: str) -> str {
     match code { "en" => "English", "es" => "Spanish", "it" => "Italian", "ar" => "Arabic", "fr" => "French", "de" => "German", "id" => "Indonesian", "th" => "Thai", "zh" => "Chinese", "ja" => "Japanese", "ko" => "Korean", "ru" => "Russian", "pt" | "pt-br" => "Portuguese", "all" => "All", _ => code.clone() }

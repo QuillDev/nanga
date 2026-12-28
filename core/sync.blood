@@ -5,6 +5,20 @@ namespace nanga.core
 @derive(std.Json)
 pub struct Removed { pub source: str, pub id: str, pub at: u64 }
 
+/// The reader's own sync server. Without one, everything stays on this device.
+@derive(std.Json)
+pub struct Server { pub url: str, pub code: str }
+
+/// The server these name, or none when they can't be right. The code goes in a header, so it is plain letters.
+pub fn server_at(url: str, code: str) -> Option<Server> {
+    let at = url.trim().clone()
+    while at.ends_with("/") { at = at[..at.len() - 1].clone() }
+    let word = code.trim().clone()
+    if !at.starts_with("https://") || at.len() < 12 || word.len() < 16 || word.len() > 200 { return .None }
+    for c in std.bytes.of_str(word) { if c <= ' ' || c > '~' { return .None } }
+    .Some(Server { url: at, code: word })
+}
+
 /// What devices share. The AniList sign-in and installed extensions stay on each device.
 @derive(std.Json)
 pub struct Shared { pub library: Vec<Book> = [], pub removed: Vec<Removed> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [], pub tracked: Vec<Tracked> = [] }

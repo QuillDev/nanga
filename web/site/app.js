@@ -85,5 +85,5 @@ try {
   const isTouch = matchMedia('(pointer: coarse)').matches ? 1 : 0
   id = lend([sources, encoder.encode(saved)], (...at) => page.wasm.native_open(innerWidth, innerHeight, isTouch, ...at))
   if (!id) throw Error('The window could not open.')
-  page.run(() => page.wasm.native_turn(id))
+  page.run(() => page.wasm.native_turn(id, Math.floor(Date.now() / 1000)))
 } catch (error) { page?.stop(); onError(error) }

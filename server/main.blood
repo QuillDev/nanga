@@ -1,8 +1,11 @@
 namespace nanga.server
 
-priv struct Shared { key: str, sources: Vec<nanga.core.Source>, files: Map<str, Vec<u8>>, denied: Vec<str> }
+priv struct Shared { key: str, sources: Vec<nanga.core.Source>, files: Map<str, Vec<u8>>, denied: Vec<str>, sync_file: str = "", sync_code: str = "" }
 
 priv const MOST_ASKS: u64 = 300
+/// Wrong sync codes a visitor may try in a minute.
+priv const MOST_TRIES: u64 = 10
+priv const MOST_SYNC: u64 = 8_388_608
 priv const TYPES: [(str, str); 5] = [(".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8")]
 
 /// Keeps sources away from this machine's own public address, where some services trust local callers.
@@ -47,8 +50,26 @@ priv fn pictured(all: Shared, token: str) -> http.Response needs { nanga.desktop
     http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "public, max-age=604800, immutable")
 }
 
-layer Slow(all: Shared): http.WorkerHandler needs { nanga.desktop.Web } {
+/// Joins what a device sent with what the others did. `check_head` has seen the code by now.
+priv fn synced(all: Shared, body: [u8]) -> http.Response needs { std.sys.Fs } {
+    let sent = (try std.json.decode<nanga.core.Shared>(std.text.from_utf8_lossy(body))).ok() ?? return http.Response.status(400)
+    let had = nanga.core.Shared {}
+    let is_there = std.sys.Fs.exists(all.sync_file) ?? return http.Response.status(500)
+    if is_there {
+        // A file that can't be read is left alone, never written over.
+        let text = (try { std.sys.Fs.read_text(all.sync_file)? } catch { _ => return http.Response.status(500) })
+        had = (try std.json.decode<nanga.core.Shared>(text)).ok() ?? return http.Response.status(500)
+    }
+    let out = std.json.encode(nanga.core.joined(had, sent))
+    if out.len() > MOST_SYNC { return http.Response.status(413) }
+    let kept: bool = try { std.sys.Fs.write_atomic(all.sync_file, std.bytes.of_str(out))?; true } catch { _ => false }
+    if !kept { return http.Response.status(500) }
+    http.Response.text(200, move out).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+layer Slow(all: Shared, one: std.sync.Shared<std.sync.Mutex<u64>>): http.WorkerHandler needs { nanga.desktop.Web, std.sys.Fs } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == 5 { return .Reply(one.with_mutex { mut _n => synced(all, req.body_bytes()) }) }
         provide { Elsewhere(all.denied.clone()) } {
             http.Outcome.Reply(if meta.route_id == 1 { asked(all, req.body_bytes()) } else { pictured(all, req.param(0) ?? "") })
         }
@@ -59,20 +80,25 @@ layer Site(all: Shared, seen: std.sync.Shared<std.sync.Mutex<(u64, Map<str, u64>
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Post, "/ask", 1, .Worker { max_bytes: .Some(16_384) })?
         b.add_with_plan(.Get, "/p/{token}", 2, .Worker {})?
+        b.add_with_plan(.Post, "/sync", 5, .Worker { max_bytes: .Some(MOST_SYNC) })?
         b.add_with_plan(.Get, "/", 3, .Discard)?
         b.add_with_plan(.Get, "/{file}", 4, .Discard)?
     }
     /// Each visitor gets so many questions a minute. Pictures don't count, since only signed ones are fetched.
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        if meta.route_id != 1 { return .Proceed }
-        let who = req.header("x-forwarded-for") ?? ""
+        if meta.route_id != 1 && meta.route_id != 5 { return .Proceed }
+        let is_sync = meta.route_id == 5
+        if is_sync && all.sync_code.is_empty() { return .Reply(http.Response.status(404)) }
+        let is_known = is_sync && std.crypto.ct_eq(std.bytes.of_str(req.header("authorization") ?? ""), std.bytes.of_str("Bearer ${all.sync_code}"))
+        let who = "${if is_sync { "sync " } else { "" }}${req.header("x-forwarded-for") ?? ""}"
         let minute = std.sys.Clock.now() / 60_000_000_000
         let count = seen.with_mutex { mut s =>
             if s.0 != minute { s.0 = minute; s.1 = Map.new() }
-            let n = (s.1.lookup(who) ?? 0) + 1
+            let n = (s.1.lookup(who) ?? 0) + if is_known { 0u64 } else { 1 }
             s.1.insert(who.clone(), n)
             n
         }
+        if is_sync { return if count > MOST_TRIES { .Reply(http.Response.status(429)) } else if is_known { .Proceed } else { .Reply(http.Response.status(401)) } }
         if count > MOST_ASKS { .Reply(http.Response.status(429)) } else { .Proceed }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -106,20 +132,22 @@ priv fn load(site: str, extensions: str, key: str, denied: Vec<str>) -> Shared n
     Shared { key: key.clone(), sources, files, denied: denied.clone() }
 }
 
-priv fn serve(port: u16, all: Shared) -> u8 needs { nanga.desktop.Web, std.sys.Signals } {
+priv fn serve(port: u16, all: Shared) -> u8 needs { nanga.desktop.Web, std.sys.Signals, std.sys.Fs } {
     try {
         let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: 96, retry_after_secs: .Some(1) }, workers: 24, max_response_bytes: 33_554_432 })?
         defer pool.release()
         let seen = std.sync.Shared.new_mutex<(u64, Map<str, u64>)>((0, Map.new()))
         defer std.sync.Shared.release_mutex(move seen)
+        let one = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move one)
         let signals = std.sys.Signals.open([.Int, .Term])?
         defer signals.close() ?? ()
-        provide { http.SseHub.None, Slow(all.clone()) } {
+        provide { http.SseHub.None, Slow(all.clone(), one) } {
             scope {
                 let crew = fork { pool.run() }
                 let ended: Option<()> = try {
                     provide { Site(all.clone(), seen), http.WorkerLane.FromPool(pool), http.Ticker.None, http.PipeLane.None } {
-                        let (server, handle) = http.BoundServer.bind(http.ServerConfig { port })?
+                        let (server, handle) = http.BoundServer.bind(http.ServerConfig { port, config: http.Config { max_body: MOST_SYNC } })?
                         defer handle.release()
                         http.BoundServer.run_on_signals(move server, signals)?
                     }
@@ -140,6 +168,9 @@ pub fn main() -> u8 {
         if key.len() < 32 || how.len() != 3 { std.sys.Stdio.eprintln("usage: NANGA_KEY=<32 or more characters> nanga-server PORT SITE_DIR EXTENSIONS_DIR"); return 2 }
         let denied = [a.trim().clone() for a in (std.sys.Env.var("NANGA_DENY") ?? "").split(",") if !a.trim().is_empty()]
         let all = try { load(how[1], how[2], key, denied)? } catch { _ => { std.sys.Stdio.eprintln("nanga couldn't read its files"); return 1 } }
+        all.sync_file = std.sys.Env.var("NANGA_SYNC_FILE") ?? ""
+        all.sync_code = std.sys.Env.var("NANGA_SYNC_CODE") ?? ""
+        if all.sync_file.is_empty() != all.sync_code.is_empty() || (!all.sync_code.is_empty() && all.sync_code.len() < 16) { std.sys.Stdio.eprintln("syncing needs both NANGA_SYNC_FILE and a NANGA_SYNC_CODE of 16 or more characters"); return 2 }
         serve((std.num.parse_u64(how[0]) ?? 0).to_u16(), all)
     }
 }

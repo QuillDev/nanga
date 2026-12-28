@@ -153,7 +153,7 @@ priv fn State.extensions_page(mut s: State, room: nako.ui.Spot) {
     let open = [o.clone() for o in s.offers if !have.any({ h => h.id == o.source.id })]
     let tall: f32 = if s.is_narrow() { 60.0 } else { 48.0 }
     let rows = have.len() + open.len() + s.saved.repos.len()
-    let moved = s.scroll.area("extensions", rest, 0.0, rows.to_f32() * tall + 320.0)
+    let moved = s.scroll.area("extensions", rest, 0.0, rows.to_f32() * tall + 440.0)
     s.paper.open(rest)
     let page = nako.ui.Column { at: nako.ui.spot(rest.x + s.pad, rest.y - moved.y, rest.w - s.pad * 2.0, rest.h), gap: 0.0 }
     let head = nako.ui.Type { size: 16.0, face: nako.ui.SEMIBOLD }
@@ -161,6 +161,12 @@ priv fn State.extensions_page(mut s: State, room: nako.ui.Spot) {
         s.paper.write(page.next(36.0), "Tracking", head)
         if s.saved.anilist is .Some(a) { s.line(page.next(tall), "AniList", a.name, .Some((nako.ui.Button { label: "Disconnect", size: 13.0 }, Msg.Disconnect))) }
         else { s.line(page.next(tall), "AniList", "", .Some((nako.ui.Button { label: "Connect", kind: .Main, size: 13.0 }, Msg.Connect))) }
+        page.skip(20.0)
+    }
+    if !s.is_fixed {
+        s.paper.write(page.next(36.0), "Sync", head)
+        if s.saved.server is .Some(own) { s.line(page.next(tall), "Your server", own.url, .Some((nako.ui.Button { label: "Disconnect", size: 13.0 }, Msg.DropServer))) }
+        else { s.line(page.next(tall), "Your server", "Off", .Some((nako.ui.Button { label: "Set up", size: 13.0 }, Msg.AskServer))) }
         page.skip(20.0)
     }
     s.paper.write(page.next(36.0), "Extensions", head)
@@ -347,6 +353,12 @@ pub fn State.compose(mut s: State) {
             }
             s.paper.answers(body.x + body.w, body.y + body.h - 38.0, 38.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
         }
+        if s.over is .Server {
+            let body = s.paper.modal(full, nako.ui.Modal { title: "Sync with your server", body_h: 138.0, width: 460.0 }, .Back)
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "server", label: "Server address", text: s.server_url.clone(), hint: "https://" })
+            s.paper.text_field(nako.ui.spot(body.x, body.y + 48.0, body.w, 38.0), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
+            s.paper.answers(body.x + body.w, body.y + 100.0, 38.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
+        }
         if s.over is .Repo {
             let body = s.paper.modal(full, nako.ui.Modal { title: "Add repository", body_h: 90.0, width: 460.0 }, .Back)
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, 38.0), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "https://" })
@@ -379,12 +391,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         s.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } })
-        if s.over != .Repo {
+        if s.over != .Repo && s.over != .Server && s.over != .Entries {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
         }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
-        if s.over is .Repo { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
+        if s.over is .Repo | .Server { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }
     v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Scroll { x: e.rect.x + e.x, y: e.rect.y + e.y, dx, dy }) } else { .Pass } }
 }
