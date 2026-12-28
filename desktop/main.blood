@@ -44,7 +44,7 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
     let s = State { text, saved: open_saved(path), is_touch: Phone.here() }
     // Only the phone app can be sent back to from the browser so far.
     if s.is_touch { s.client = nanga.core.ANILIST_CLIENT.clone() }
-    if !s.is_touch { s.wants = "Search every source" }
+    if !s.is_touch { s.wants = "Search" }
     for repo in s.saved.repos { s.asks.push(.Index { repo: repo.clone() }) }
     if !s.saved.library.is_empty() { s.tab = .Library }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -86,12 +86,14 @@ pub fn State.turn_window(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, c
                 let _ = lw.session.scene.eph.focus_to(id)
                 lw.session.invalidate()
             }
+            if std.mem.replace(mut s.drops_focus, false) && lw.session.scene.eph.focus_to(ui.Id.none()) { lw.session.invalidate() }
             s.focused(focused_label(lw.session.scene))
             s.drop_pictures(mut lw.sh)
             while news() is .Some(n) { if n is .Picture { url, got } { s.loading -= 1; s.take_picture(mut lw.sh, url, got) } else { s.hear(n) } }
         }
     }
     if s.side.tick(s.now, false) || s.side.is_sliding() { s.is_dirty = true }
+    if s.is_fading { s.is_dirty = true }
     s.move_bars()
     // A browser draws again on its next frame. Elsewhere this leaves the processor a rest.
     r.set_idle_wait_ms(if !s.is_moving() { 30 } else if s.is_fixed { 0 } else { 6 })

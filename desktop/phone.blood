@@ -22,7 +22,7 @@ pub struct Glide { from: f32, to: f32, since: u64 }
 priv const GLIDE_NS: u64 = 180_000_000
 /// How fast a flick is, in points a second.
 priv const FLICK: f32 = 400.0
-priv const TABS: [Tab; 4] = [Tab.Search, Tab.Library, Tab.Browse, Tab.Extensions]
+priv const TABS: [Tab; 3] = [Tab.Library, Tab.Browse, Tab.Extensions]
 
 /// 1 to go on, -1 to go back and 0 to stay.
 pub fn swiped(dx: f32, speed: f32, w: f32) -> i64 {
@@ -74,6 +74,6 @@ pub fn State.hear_phone(mut s: State) needs { Phone } {
         if parts[0] == "swipe" && parts.len() == 4 { s.swipe(std.num.parse_u64(parts[1]) ?? 2, (std.num.parse_f64(parts[2]) ?? 0.0).to_f32(), (std.num.parse_f64(parts[3]) ?? 0.0).to_f32()) }
         if said.starts_with("keyboard ") { s.keyboard = (std.num.parse_f64(said[9..]) ?? 0.0).to_f32(); s.is_dirty = true }
         if said.starts_with("link ") { s.come_back(said[5..].clone()) }
-        if said == "back" { if s.is_new() && s.step > 0 { s.on(.Step(s.step - 1)) } else if s.over != .Nothing || s.reader is .Some(_) || s.reading is .Some(_) { s.on(.Back) } else { Phone.tell("leave") } }
+        if said == "back" { if s.is_new() && s.step > 0 { s.on(.Step(s.step - 1)) } else if s.over != .Nothing || s.reader is .Some(_) || s.reading is .Some(_) || s.goes_back() { s.on(.Back) } else { Phone.tell("leave") } }
     }
 }

@@ -2,7 +2,7 @@
 namespace nanga.desktop
 
 @derive(Copy, Eq)
-pub enum Tab { Search, Library, Browse, Extensions }
+pub enum Tab { Library, Browse, Extensions }
 
 pub enum Msg {
     Go(Tab), Side, Typed { key: str, text: str }, Enter, Back,
@@ -26,11 +26,11 @@ pub struct Reader { pub chapter: u64, pub links: Vec<nanga.core.Link> = [], pub 
 
 /// `id` is none while it loads, and stays so when `failed`.
 @derive(Copy)
-pub struct Picture { pub id: ui.ImageId = ui.ImageId.none(), pub w: f32 = 0.0, pub h: f32 = 0.0, pub failed: bool = false, pub is_cover: bool = false }
+pub struct Picture { pub id: ui.ImageId = ui.ImageId.none(), pub w: f32 = 0.0, pub h: f32 = 0.0, pub failed: bool = false, pub is_cover: bool = false, pub since: u64 = 0 }
 
-/// A picture to draw, inside `room`.
+/// A picture to draw, inside `room`. `shown` goes from 0 to 1 as a new one fades in.
 @derive(Copy)
-pub struct Art { pub at: nako.ui.Spot, pub room: nako.ui.Spot, pub id: ui.ImageId, pub radius: f32 }
+pub struct Art { pub at: nako.ui.Spot, pub room: nako.ui.Spot, pub id: ui.ImageId, pub radius: f32, pub shown: f32 = 1.0 }
 pub struct Need { pub link: nanga.core.Link, pub is_cover: bool }
 
 pub struct State {
@@ -70,20 +70,31 @@ pub struct State {
 
     pub saved: nanga.core.Saved = nanga.core.Saved {}
     pub is_changed: bool = false
-    pub tab: Tab = .Search
+    pub tab: Tab = .Browse
     pub query: str = ""
     pub narrow: str = ""
-    pub source_query: str = ""
+    /// What was last searched for. None until a search is submitted.
+    pub searched: Option<str> = .None
+    /// One source's results were opened from those of every source.
+    pub from_all: bool = false
+    /// Takes the keyboard away.
+    pub drops_focus: bool = false
     pub repo: str = ""
-    /// When a search field was last typed in, until it is searched for.
-    pub typed_at: Option<u64> = .None
     pub turn: u64 = 0
     pub found: Vec<Found> = []
-    pub browse: Found = Found { source: "mangadex", waits: false }
+    /// The source picked in Browse. An empty one is every source, whose results are in `found`.
+    pub browse: Found = Found { source: "", waits: false }
     pub reading: Option<Reading> = .None
     pub reader: Option<Reader> = .None
     pub offers: Vec<nanga.core.Offer> = []
     pub installing: Vec<str> = []
+    /// Repositories being looked up for the first time.
+    pub adding: Vec<str> = []
+    pub is_signing_in: bool = false
+    /// A picture is fading in.
+    pub is_fading: bool = false
+    /// Where something is on its way and has no shape yet.
+    pub spins: Vec<nako.ui.Spot> = []
 
     pub pictures: Map<str, Picture> = Map.new()
     pub arts: Vec<Art> = []
@@ -124,30 +135,30 @@ pub fn State.has_foot(s: State) -> bool { s.is_touch || s.is_narrow() }
 
 pub fn State.sources(s: State) -> Vec<nanga.core.Source> { let all = nanga.core.built_in(); for one in s.saved.sources { all.push(one.clone()) }; all }
 pub fn State.source(s: State, id: str) -> Option<nanga.core.Source> { for one in s.sources() { if one.id == id { return .Some(one.clone()) } }; .None }
-pub fn State.source_name(s: State, id: str) -> str { if s.source(id) is .Some(one) { one.name.clone() } else { "" } }
+pub fn State.source_name(s: State, id: str) -> str { if s.source(id) is .Some(one) { one.name.clone() } else if id.is_empty() { "All" } else { "" } }
 
+/// Whether Back leaves one source's results for those of every source.
+pub fn State.goes_back(s: State) -> bool { s.tab is .Browse && s.from_all }
+
+/// Looks for what was submitted, in the picked source or in every one. Nothing shows before that.
 pub fn State.search(mut s: State) {
-    s.typed_at = .None
     s.turn += 1
-    s.found = []
-    let query = s.query.trim().clone()
-    if query.is_empty() { return }
+    let .Some(query) = s.searched else { s.found = []; return }
     let turn = s.turn
+    if s.source(s.browse.source) is .Some(source) {
+        s.browse = Found { source: source.id.clone() }
+        s.scroll.set("browse", nako.ui.Offset {})
+        s.asks.push(.Books { turn, source: source.clone(), query: query.clone(), page: 1 })
+        return
+    }
+    s.found = []
+    // Without words there is nothing to look for in every source.
+    if query.is_empty() { return }
     for source in s.sources() {
         s.found.push(Found { source: source.id.clone() })
         s.asks.push(.Books { turn, source: source.clone(), query: query.clone(), page: 1 })
     }
     s.scroll.set("search", nako.ui.Offset {})
-}
-
-pub fn State.show_source(mut s: State, id: str) {
-    s.typed_at = .None
-    s.turn += 1
-    let .Some(source) = s.source(id) else { return }
-    s.browse = Found { source: id.clone() }
-    s.scroll.set("browse", nako.ui.Offset {})
-    let ask = Ask.Books { turn: s.turn, source, query: s.source_query.trim().clone(), page: 1 }
-    s.asks.push(move ask)
 }
 
 /// Asks for more of the source once its end is near.
@@ -156,16 +167,13 @@ pub fn State.more(mut s: State) {
     let .Some(source) = s.source(s.browse.source) else { return }
     s.browse.waits = true
     s.browse.page += 1
-    let ask = Ask.Books { turn: s.turn, source, query: s.source_query.trim().clone(), page: s.browse.page }
+    let ask = Ask.Books { turn: s.turn, source, query: (s.searched ?? "").clone(), page: s.browse.page }
     s.asks.push(move ask)
 }
 
-/// Searches once typing has stopped for a moment.
+/// Looks on AniList once typing has stopped for a moment.
 pub fn State.search_soon(mut s: State) {
     if s.over is .Entries && s.entry_at is .Some(at) && s.now > at + 500_000_000 { s.find_entries() }
-    if !(s.typed_at is .Some(at) && s.now > at + 500_000_000) { return }
-    s.is_dirty = true
-    if s.tab is .Search { s.search() } else { let id = s.browse.source.clone(); s.show_source(id) }
 }
 
 /// Looks on AniList for what is typed, or for the book's own title.
@@ -179,10 +187,9 @@ priv fn State.find_entries(mut s: State) {
 
 pub fn State.go(mut s: State, tab: Tab) {
     s.tab = tab
-    if tab is .Search && !s.is_touch { s.wants = "Search every source" }
+    if tab is .Browse && !s.is_touch { s.wants = "Search" }
     s.reading = .None
     s.reader = .None
-    if tab is .Browse && s.browse.books.is_empty() { let id = s.browse.source.clone(); s.show_source(id) }
 }
 
 pub fn State.progress(s: State) -> Option<nanga.core.Progress> {
@@ -261,7 +268,7 @@ pub fn State.next_chapter(mut s: State) {
 }
 
 /// Whether something slides or fades, so the next frame should come at once.
-pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .Some(_) || s.is_dirty }
+pub fn State.is_moving(s: State) -> bool { s.side.is_sliding() || s.glide is .Some(_) || s.is_fading || s.is_dirty }
 
 priv fn State.is_joining(s: State, server: nanga.core.Server) -> bool { nanga.core.server_at(s.server_url, s.server_code) is .Some(own) && own.url == server.url && own.code == server.code }
 
@@ -295,7 +302,7 @@ pub fn State.come_back(mut s: State, link: str) {
     s.saved.connecting = false
     s.is_changed = true
     s.is_dirty = true
-    if nanga.core.signed_in(link, s.wall) is .Some(account) { s.asks.push(.SignIn(account)) } else { s.toast = "AniList wasn't connected" }
+    if nanga.core.signed_in(link, s.wall) is .Some(account) { s.is_signing_in = true; s.asks.push(.SignIn(account)) } else { s.toast = "AniList wasn't connected" }
 }
 
 /// Sends the next book AniList is behind on, one at a time.
@@ -347,8 +354,7 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Go(tab) => s.go(tab),
         .Side => s.side.toggle(),
         .Typed { key, text } => match key {
-            "query" => { s.query = text.clone(); s.typed_at = .Some(s.now) },
-            "in source" => { s.source_query = text.clone(); s.typed_at = .Some(s.now) },
+            "query" => s.query = text.clone(),
             "narrow" => { s.narrow = text.clone(); s.list.active = 0 },
             "repo" => s.repo = text.clone(),
             "entry" => { s.entry_query = text.clone(); s.entry_at = .Some(s.now) },
@@ -361,12 +367,22 @@ pub fn State.on(mut s: State, msg: Msg) {
             .Server => s.on(.AddServer),
             .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
             .Entries => if s.entry_at is .Some(_) { s.entry_at = .Some(0) },
-            .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
+            .Nothing => if s.tab is .Browse && s.reading.is_none() {
+                let typed = s.query.trim().clone()
+                s.searched = if typed.is_empty() && s.browse.source.is_empty() { .None } else { .Some(typed) }
+                s.from_all = false
+                s.drops_focus = s.is_touch
+                s.search()
+            },
         },
-        .Back => if s.over != .Nothing { s.over = .Nothing; s.sheet_pull = .None; s.toast = "" } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
+        .Back => if s.over != .Nothing { s.over = .Nothing; s.sheet_pull = .None; s.toast = "" } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else if s.reading is .Some(_) { s.reading = .None } else if s.goes_back() {
+            s.from_all = false
+            s.browse = Found { source: "", waits: false }
+            if s.found.any({ f => f.waits }) { s.search() }
+        },
         .PickList => { s.over = .Sources; s.narrow = ""; s.list.seeks = true; if !s.is_touch { s.wants = "Find a source" } },
-        .Pick(id) => { s.over = .Nothing; s.source_query = ""; s.show_source(id) },
-        .SeeAll(id) => { s.tab = .Browse; s.source_query = s.query.clone(); s.show_source(id) },
+        .Pick(id) => { s.over = .Nothing; s.from_all = false; s.browse = Found { source: id.clone(), waits: false }; s.search() },
+        .SeeAll(id) => { s.from_all = true; s.browse = Found { source: id.clone(), waits: false }; s.search() },
         .Open(book) => if s.source(book.source) is .Some(source) {
             s.turn += 1
             s.asks.push(.About { turn: s.turn, source: source.clone(), book: book.id.clone() })
@@ -402,11 +418,12 @@ pub fn State.on(mut s: State, msg: Msg) {
             if !repo.starts_with("https://") { s.toast = "Paste a link that starts with https://"; return }
             s.over = .Nothing
             s.toast = ""
+            if !s.saved.repos.contains(repo) && !s.adding.contains(repo) { s.adding.push(repo.clone()) }
             s.asks.push(.Index { repo })
         },
         .DropRepo(repo) => { s.saved.repos.retain { one => one != repo }; s.offers.retain { o => !o.source.id.starts_with("$repo#") }; s.is_changed = true },
         .Install(id) => for o in s.offers.clone() { if o.source.id == id && !s.installing.contains(id) { s.installing.push(id.clone()); s.asks.push(.Install(o.clone())) } },
-        .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: nanga.core.DEX.clone(), waits: false } }; s.is_changed = true },
+        .Remove(id) => { s.saved.sources.retain { one => one.id != id }; if s.browse.source == id { s.browse = Found { source: "", waits: false }; s.from_all = false }; s.is_changed = true },
         .Dismiss => s.toast = "",
         .PullSheet(y) => s.sheet_pull = y,
         .Step(n) => s.step = n,
@@ -418,7 +435,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             s.asks.push(.Share { server, body: std.json.encode(nanga.core.shared(s.saved)) })
         } else { s.toast = "Use an https:// address and the code from your server" },
         .DropServer => { s.saved.server = .None; s.last_shared = ""; s.is_changed = true },
-        .Welcomed => { s.saved.welcomed = true; s.is_changed = true; s.tab = .Search },
+        .Welcomed => { s.saved.welcomed = true; s.is_changed = true; s.tab = .Browse },
         .Connect => { s.saved.connecting = true; s.is_changed = true; s.link = nanga.core.sign_in_url(s.client) },
         .Disconnect => s.sign_out(),
         .PickEntry => if s.reading is .Some(_) {
@@ -443,7 +460,7 @@ pub fn State.hear(mut s: State, news: News) {
     match news {
         .Books { turn, source, got } => {
             if turn != s.turn { return }
-            for i in 0..s.found.len() { if s.found[i].source == source { s.found[i].waits = false; if got is .Some(g) { s.found[i].books = g.books.clone(); s.found[i].more = g.more } else { s.found[i].failed = true } } }
+            if s.browse.source.is_empty() { for i in 0..s.found.len() { if s.found[i].source == source { s.found[i].waits = false; if got is .Some(g) { s.found[i].books = g.books.clone(); s.found[i].more = g.more } else { s.found[i].failed = true } } } }
             if s.browse.source != source || !s.browse.waits { return }
             s.browse.waits = false
             if got is .Some(g) {
@@ -472,11 +489,11 @@ pub fn State.hear(mut s: State, news: News) {
             s.reader = .Some(move next)
             s.mark()
         },
-        .Index { repo, got } => if got is .Some(list) {
+        .Index { repo, got } => { s.adding.retain { one => one != repo }; if got is .Some(list) {
             s.offers.retain { o => !o.source.id.starts_with("$repo#") }
             for o in list { s.offers.push(o.clone()) }
             if !s.saved.repos.contains(repo) { s.saved.repos.push(repo.clone()); s.is_changed = true }
-        } else if !s.saved.repos.contains(repo) { s.toast = "That link isn't an extension repository" },
+        } else if !s.saved.repos.contains(repo) { s.toast = "That link isn't an extension repository" } },
         .Installed { name, got } => {
             s.installing = [id.clone() for id in s.installing if s.offers.any({ o => o.source.id == id && o.source.name != name })]
             if got is .Some(source) {
@@ -486,12 +503,12 @@ pub fn State.hear(mut s: State, news: News) {
             } else { s.toast = "Couldn't install $name" }
         },
         .Picture { .. } => (),
-        .SignedIn(got) => if got is .Some(account) {
+        .SignedIn(got) => { s.is_signing_in = false; if got is .Some(account) {
             s.saved.anilist = .Some(account.clone())
             s.saved.welcomed = true
             s.is_changed = true
             s.toast = "Connected to AniList as ${account.name}"
-        } else { s.toast = "Couldn't sign in to AniList. Try again" },
+        } else { s.toast = "Couldn't sign in to AniList. Try again" } },
         .Matched { source, book, ask, got } => if s.reading is .Some(r) && r.source.id == source && r.book.id == book {
             let found = got ?? []
             // Something else may have been typed since.
@@ -533,7 +550,7 @@ pub fn State.hear(mut s: State, news: News) {
 pub fn State.take_picture(mut s: State, mut sh: ui.Window, url: str, got: Option<image.Image>) needs { ui.WindowHost } {
     let .Some(was) = s.pictures.lookup(url) else { return }
     s.is_dirty = true
-    let p = if got is .Some(a) { Picture { id: sh.upload_image(a.pixels, a.w.to_u64(), a.h.to_u64()), w: a.w.to_f32(), h: a.h.to_f32(), is_cover: was.is_cover } } else { Picture { failed: true, is_cover: was.is_cover } }
+    let p = if got is .Some(a) { Picture { id: sh.upload_image(a.pixels, a.w.to_u64(), a.h.to_u64()), w: a.w.to_f32(), h: a.h.to_f32(), is_cover: was.is_cover, since: s.now } } else { Picture { failed: true, is_cover: was.is_cover } }
     s.pictures.insert(url.clone(), p)
     // A long strip comes in tall slices, or in far more of them than a printed chapter has pages.
     if s.reader is .Some(open) && open.strip.is_none() && p.w > 0.0 && open.links.any({ l => l.url == url }) {

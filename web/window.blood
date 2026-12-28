@@ -17,7 +17,7 @@ pub fn open(w: f32, h: f32, is_touch: u32, sources: [u8], library: [u8]) -> u64 
         saved.sources = (try std.json.decode<Vec<nanga.core.Source>>(std.text.from_utf8_lossy(sources))).ok() ?? []
         saved.repos = []
         let s = nanga.desktop.State { text: nako.native.text_sizes(), window: nako.ui.spot(0.0, 0.0, w, h), saved, is_touch: is_touch != 0, is_fixed: true }
-        if !s.is_touch { s.wants = "Search every source" }
+        if !s.is_touch { s.wants = "Search" }
         if !s.saved.library.is_empty() { s.tab = .Library }
         let runner = ui.app.Runner.open<ui.app.Main, nanga.desktop.Msg>()
         runner.set_idle_wait_ms(30)
