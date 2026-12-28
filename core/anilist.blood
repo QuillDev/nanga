@@ -3,7 +3,7 @@ namespace nanga.core
 
 pub const ANILIST: str = "https://graphql.anilist.co"
 /// The app's own number at AniList, which isn't a secret. Without one, nothing about AniList shows.
-pub const ANILIST_CLIENT: str = ""
+pub const ANILIST_CLIENT: str = "62097"
 
 /// A signed in reader. `until` is when the sign-in runs out, in Unix seconds.
 @derive(std.Json)
