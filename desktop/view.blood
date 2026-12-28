@@ -3,14 +3,11 @@ namespace nanga.desktop
 
 priv const GAP: f32 = 18.0
 priv const ROUND: f32 = 14.0
-/// What the sheet puts over its content.
-priv const HANDLE_H: f32 = 14.0
 priv const TAB_ICONS: [str; 3] = [
     "m16 6 4 14M12 6v14M8 8v12M4 4v16",
     "m21 21-4.34-4.34M19 11a8 8 0 1 1-16 0a8 8 0 0 1 16 0",
     "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0"
 ]
-priv const FADE_NS: u64 = 200_000_000
 priv const BACK: str = "m15 18-6-6 6-6"
 priv const GREY: nako.ui.Type = nako.ui.Type { size: 14.0, ink: nako.ui.GREY }
 
@@ -37,7 +34,7 @@ priv fn State.cover(mut s: State, art: nako.ui.Spot, room: nako.ui.Spot, link: n
 }
 /// A picture that is here, fading in when it only just came.
 priv fn State.art(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, p: Picture, radius: f32) {
-    let shown = std.f32.min(1.0, std.u64.saturating_sub(s.now, p.since).to_f32() / FADE_NS.to_f32())
+    let shown = nako.ui.image_shown(p.since, s.now)
     if shown < 1.0 { s.is_fading = true }
     s.arts.push(Art { at, room, id: p.id, radius, shown })
 }
@@ -45,11 +42,6 @@ priv fn State.art(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, p: Picture
 priv fn State.card_to_come(mut s: State, at: nako.ui.Spot) {
     s.paper.bar(nako.ui.spot(at.x, at.y, at.w, at.w * 1.5))
     s.paper.bar(nako.ui.spot(at.x + 2.0, at.y + at.w * 1.5 + 10.0, at.w * 0.7, 12.0))
-}
-/// A line of a list still to come. Its words are as long as `i` makes them, so they don't look like one block.
-priv fn State.line_to_come(mut s: State, at: nako.ui.Spot, i: u64) {
-    let part: [f32; 4] = [0.52, 0.38, 0.6, 0.45]
-    s.paper.bar(nako.ui.spot(at.x, at.y + (at.h - 14.0) / 2.0, at.w * part[i % 4], 14.0))
 }
 
 /// How many cards go across, and how wide each is.
@@ -148,9 +140,7 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
 /// A line for something under way.
 priv fn State.line_waiting(mut s: State, at: nako.ui.Spot, name: str, note: str) {
     s.line(at, name, note, .None)
-    let room = s.paper.regions[s.paper.regions.len() - 1].at
-    let spin = nako.ui.spot(at.x + at.w - 26.0, at.y + (at.h - 18.0) / 2.0, 18.0, 18.0)
-    if spin.meets(room) { s.spins.push(spin) }
+    s.paper.spinner(nako.ui.spot(at.x + at.w - 26.0, at.y, 18.0, at.h), 18.0)
 }
 
 /// The first run, before anything has been read.
@@ -272,7 +262,7 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
         s.paper.button(row.next(s.paper.button_width(track, 20.0)), track, .PickEntry)
     }
     y += head
-    if r.waits { for i in 0..12u64 { let at = nako.ui.spot(room.x + s.pad, y + i.to_f32() * 44.0, room.w - s.pad * 2.0, 44.0); if at.meets(room) { s.line_to_come(at, i) } }; return }
+    if r.waits { for i in 0..12u64 { let at = nako.ui.spot(room.x + s.pad, y + i.to_f32() * 44.0, room.w - s.pad * 2.0, 44.0); if at.meets(room) { s.paper.loading_line(at, i) } }; return }
     if r.failed || count == 0 { s.paper.write(nako.ui.spot(room.x + s.pad, y, room.w, 24.0), if r.failed { "Can't reach ${r.source.name}" } else { "No chapters" }, GREY); return }
     for i in 0..count {
         let at = nako.ui.spot(room.x + s.pad - 12.0, y + i.to_f32() * 44.0, room.w - s.pad * 2.0 + 24.0, 44.0)
@@ -291,7 +281,7 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     let room = nako.ui.spot(0.0, 56.0, full.w, full.h - 56.0 - foot)
     let is_strip = open.strip == .Some(true)
     s.paper.open(room)
-    if open.waits { s.spin(room) } else if open.failed || open.links.is_empty() { s.empty(room, "Can't load this chapter") } else if is_strip {
+    if open.waits { s.paper.spinner(room) } else if open.failed || open.links.is_empty() { s.empty(room, "Can't load this chapter") } else if is_strip {
         let w = s.strip_width()
         let y = room.y - open.into
         let i = open.page
@@ -340,18 +330,14 @@ priv fn State.page(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, link: nan
     if !at.meets(room) { return }
     if !p.id.is_none() { s.art(at, room, p, 0.0) }
     else if p.failed { s.paper.write(nako.ui.spot(at.x, std.f32.max(at.y, room.y) + 40.0, at.w, 24.0), "Can't load this page", nako.ui.Type { align: .Center, ..GREY }) }
-    else { s.spin(at.cut(room)) }
+    else { s.paper.spinner(at.cut(room)) }
 }
-/// Something turning in the middle of `at`.
-priv fn State.spin(mut s: State, at: nako.ui.Spot) { if at.h >= 28.0 { s.spins.push(at.middle(28.0, 28.0)) } }
 
 pub fn State.compose(mut s: State) {
     s.is_dirty = false
     s.arts = []
     s.needs = []
     s.scroll.areas = []
-    s.sheet = .None
-    s.spins = []
     s.is_fading = false
     let full = s.window
     let narrow = s.is_narrow()
@@ -396,12 +382,11 @@ pub fn State.compose(mut s: State) {
             let list = nako.ui.spot(body.x, body.y + tall + 8.0, body.w, list_h)
             s.scroll.areas = []
             let moved = s.scroll.area("entries", list, 0.0, found.len().to_f32() * 60.0)
-            s.scroll_in_sheet()
             s.paper.open(list)
             if s.entries.is_none() {
                 for i in 0..(list_h / 60.0).to_u64() {
                     let y = list.y + i.to_f32() * 60.0
-                    s.line_to_come(nako.ui.spot(list.x, y + 6.0, list.w - 110.0, 26.0), i)
+                    s.paper.loading_line(nako.ui.spot(list.x, y + 6.0, list.w - 110.0, 26.0), i)
                     s.paper.bar(nako.ui.spot(list.x, y + 34.0, 76.0, 12.0))
                     s.paper.bar(nako.ui.spot(list.x + list.w - 76.0, y + 14.0, 76.0, 32.0))
                 }
@@ -427,48 +412,25 @@ pub fn State.compose(mut s: State) {
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "repo", label: "Repository link", text: s.repo.clone(), hint: "Repository link" })
             s.answers(body, tall + 14.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Add", kind: .Main }, Msg.AddRepo)])
         }
-        // What was drawn since the page is the sheet's.
-        if s.sheet is .Some(page) { let own = std.mem.replace(mut s.paper, page.clone()); s.sheet = .Some(move own) }
     }
     s.notice = s.blank()
     if !s.toast.is_empty() {
         let w = std.f32.min(380.0, full.w - 32.0)
         // Over a sheet it goes above, clear of what is typed and pressed there.
-        let foot = if s.sheet.is_some() { std.f32.max(80.0, s.sheet_top() - HANDLE_H - 12.0) } else { full.h - 16.0 - s.keyboard }
+        let foot = if s.paper.sheet_top() is .Some(top) { std.f32.max(80.0, top - 12.0) } else { full.h - 16.0 - s.keyboard }
         let _ = s.notice.toast(full, nako.ui.spot(full.w - w - 16.0, 0.0, w, foot), nako.ui.Toast { message: s.toast.clone() }, .Dismiss)
     }
 }
 
 priv fn State.blank(s: State) -> nako.ui.Paper<Msg> { nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_touch: s.is_touch } }
-priv fn State.sheet_foot(s: State) -> f32 { s.keyboard + 16.0 }
-/// Where what the sheet holds starts, under its handle.
-priv fn State.sheet_top(s: State) -> f32 { s.window.h - s.sheet_foot() - s.sheet_h }
 priv fn State.field_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
 priv fn State.answer_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
 
-/// Opens a dialog and returns the room for its content: a box in the middle, or on a phone a sheet at the bottom.
-/// Draws on the sheet from here on, and `compose` puts the page back.
-priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot {
-    if !s.is_narrow() {
-        // Reaches as far over the top as the keyboard covers, so its middle is the middle of what still shows.
-        return s.paper.modal(nako.ui.spot(0.0, -s.keyboard, s.window.w, s.window.h + s.keyboard), nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, .Back)
-    }
-    s.sheet_h = 56.0 + body_h
-    let own = s.blank()
-    own.pointer_y -= s.sheet_top()
-    s.sheet = .Some(std.mem.replace(mut s.paper, move own))
-    s.paper.open(nako.ui.spot(0.0, 0.0, s.window.w, s.sheet_h))
-    let body = nako.ui.spot(20.0, 56.0, s.window.w - 40.0, body_h)
-    s.paper.write(nako.ui.spot(body.x, 6.0, body.w, 36.0), title, nako.ui.Type { size: 18.0, face: nako.ui.SEMIBOLD })
-    body
-}
+/// Opens a dialog and returns the room for its content.
+priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot { s.paper.phone_modal(s.window, s.keyboard, nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, s.sheet_pull, .Back) }
 
-/// A dialog's buttons, `y` down its body. A sheet is pulled down or tapped away instead of cancelled, so its last button takes the whole width.
-priv fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) {
-    if !s.is_narrow() { s.paper.answers(body.x + body.w, body.y + y, s.answer_h(), all); return }
-    let last = all[all.len() - 1]
-    s.paper.button(nako.ui.spot(body.x, body.y + y, body.w, s.answer_h()), nako.ui.Button { size: 15.0, ..last.0.clone() }, last.1.clone())
-}
+/// A dialog's buttons, `y` down its body.
+priv fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) { s.paper.phone_answers(body, body.y + y, s.answer_h(), all) }
 
 /// The sources to pick from, under the button at `from` or in a phone's sheet.
 priv fn State.sources_over(mut s: State, full: nako.ui.Spot, from: nako.ui.Spot) {
@@ -489,14 +451,6 @@ priv fn State.sources_over(mut s: State, full: nako.ui.Spot, from: nako.ui.Spot)
     s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), search)
     let at = nako.ui.spot(body.x - 14.0, body.y + tall + 8.0, body.w + 28.0, list_h)
     s.paper.list(at, "sources", rows, nako.ui.ListLook { row_h: 48.0 }, mut s.list, mut s.scroll)
-    s.scroll_in_sheet()
-}
-
-/// A finger scrolls a sheet's list where it is in the window.
-priv fn State.scroll_in_sheet(mut s: State) {
-    if !s.is_narrow() { return }
-    let top = s.sheet_top()
-    for i in 0..s.scroll.areas.len() { s.scroll.areas[i].at.y += top }
 }
 
 /// Pictures go under everything else, so a cover still lights up under the pointer.
@@ -515,30 +469,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.stack("clip", ui.Box { w: .Fixed(a.room.w), h: .Fixed(a.room.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                     // One cut off at the top or left hangs from the end of what is left.
                     v.col("across", ui.Box { w: .Fixed(std.f32.max(1.0, a.at.x + a.at.w - a.room.x)), h: .Fill, align: .End }) { mut v => v.row("hang", ui.Box { w: .Fixed(a.at.w), h: .Fixed(std.f32.max(1.0, a.at.y + a.at.h - a.room.y)), align: .End }) { mut v =>
-                        // A picture has no corners of its own, so its box cuts them.
-                        v.stack("corners", ui.Box { w: .Fixed(a.at.w), h: .Fixed(a.at.h), style: v.style(ui.Style { radius: a.radius, clip_children: true, bg: if a.shown < 1.0 { .Some(ui.Color.from_rgb(nako.ui.Theme.dark().rgb(nako.ui.FILL), 1.0)) } else { .None } }) }) { mut v => v.image_styled("art", ui.Size { w: a.at.w, h: a.at.h }, a.id, v.style(ui.Style { opacity: a.shown })) }
+                        nako.ui.Image { id: a.id, w: a.at.w, h: a.at.h }.draw(mut v, "art", ui.Size { w: a.at.w, h: a.at.h }, a.radius, true, a.shown, .Some(ui.Color.from_rgb(nako.ui.Theme.dark().rgb(nako.ui.FILL), 1.0)))
                     } }
                 }
             }
         }
-        s.paper.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } })
-        if s.over is .Nothing {
-            for i in 0..s.spins.len() {
-                let at = s.spins[i]
-                v.col_at("spin", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v => ui.kit.spinner(mut v, "turning", at.w, ui.Color.from_rgb(nako.ui.Theme.dark().rgb(nako.ui.GREY), 1.0)) }
-            }
-        }
-        if s.sheet.is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries {
+        s.paper.show_pulled(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }, { y => Msg.PullSheet(y) })
+        if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
-        }
-        if s.sheet is .Some(own) {
-            let t = nako.ui.Theme.dark()
-            let look = ui.Style { blocks_input: true, bg: .Some(ui.Color.from_rgb(t.rgb(nako.ui.PAPER), 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(t.rgb(nako.ui.LINE), 1.0)) }
-            let frame = nako.ui.SheetFrame { pull: s.sheet_pull, foot: s.sheet_foot(), dim: ui.Color.from_rgb(t.rgb(nako.ui.SHADE), 0.64), handle: .Some(ui.Color.from_rgb(t.rgb(nako.ui.INK), 0.25)), look }
-            nako.ui.sheet(mut v, "sheet", frame, Msg.Back, { y => Msg.PullSheet(y) }) { mut v =>
-                v.stack("content", ui.Box { w: .Fixed(s.window.w), h: .Fixed(s.sheet_h) }) { mut v => own.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) }
-            }
         }
         if !s.toast.is_empty() { v.stack("notice", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => s.notice.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) } }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.

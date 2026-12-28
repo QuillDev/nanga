@@ -35,9 +35,6 @@ pub struct Need { pub link: nanga.core.Link, pub is_cover: bool }
 
 pub struct State {
     pub paper: nako.ui.Paper<Msg> = nako.ui.Paper<Msg> {}
-    /// What is over the page on a phone, drawn from its own top left corner, and how tall it is.
-    pub sheet: Option<nako.ui.Paper<Msg>> = .None
-    pub sheet_h: f32 = 0.0
     /// How far down a finger holds the sheet.
     pub sheet_pull: Option<f32> = .None
     /// The toast, over everything.
@@ -93,8 +90,6 @@ pub struct State {
     pub is_signing_in: bool = false
     /// A picture is fading in.
     pub is_fading: bool = false
-    /// Where something is on its way and has no shape yet.
-    pub spins: Vec<nako.ui.Spot> = []
 
     pub pictures: Map<str, Picture> = Map.new()
     pub arts: Vec<Art> = []
@@ -129,7 +124,7 @@ pub struct State {
 }
 
 /// Too narrow for a sidebar.
-pub fn State.is_narrow(s: State) -> bool { s.window.w < 600.0 }
+pub fn State.is_narrow(s: State) -> bool { nako.ui.is_phone(s.window) }
 /// Whether the tabs and the reader's switch sit at the bottom, in reach of a thumb. A tablet has room for a sidebar but is held the same way.
 pub fn State.has_foot(s: State) -> bool { s.is_touch || s.is_narrow() }
 
@@ -582,6 +577,5 @@ pub fn State.focused(mut s: State, label: str) {
     if now == label { return }
     s.is_dirty = true
     s.draft = .None
-    let fields = if s.sheet is .Some(own) { own.fields.view_of() } else { s.paper.fields.view_of() }
-    for one in fields { if one.label == label { s.draft = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
+    for one in s.paper.fields { if one.label == label { s.draft = .Some(nako.ui.Draft { key: one.key.clone(), label: label.clone(), text: one.full.clone(), was: one.full.clone(), problem: "" }) } }
 }
