@@ -79,6 +79,8 @@ pub struct State {
 
 /// Too narrow for a sidebar.
 pub fn State.is_narrow(s: State) -> bool { s.window.w < 600.0 }
+/// Whether the tabs and the reader's switch sit at the bottom, in reach of a thumb. A tablet has room for a sidebar but is held the same way.
+pub fn State.has_foot(s: State) -> bool { s.is_touch || s.is_narrow() }
 
 pub fn State.sources(s: State) -> Vec<nanga.core.Source> { let all = nanga.core.built_in(); for one in s.saved.sources { all.push(one.clone()) }; all }
 pub fn State.source(s: State, id: str) -> Option<nanga.core.Source> { for one in s.sources() { if one.id == id { return .Some(one.clone()) } }; .None }
@@ -161,7 +163,7 @@ priv fn State.read(mut s: State, i: u64) {
     if i >= r.about.chapters.len() { return }
     let chapter = r.about.chapters[i].clone()
     let page: u64 = if s.progress() is .Some(was) && was.chapter == chapter.id && !was.done.contains(chapter.id) { was.page } else { 0 }
-    let strip: Option<bool> = if s.saved.strips.contains(r.source.id) { .Some(true) } else if s.saved.paged.contains(r.source.id) { .Some(false) } else { .None }
+    let strip = nanga.core.layout_of(s.saved.layouts, r.source.id, r.book.id, r.about)
     s.turn += 1
     s.reader = .Some(Reader { chapter: i, page, strip })
     let ask = Ask.Pages { turn: s.turn, source: r.source.clone(), chapter }
@@ -243,10 +245,9 @@ pub fn State.on(mut s: State, msg: Msg) {
             next.strip = .Some(on)
             next.into = 0.0
             s.reader = .Some(move next)
-            let id = r.source.id.clone()
-            s.saved.strips.retain { one => one != id }
-            s.saved.paged.retain { one => one != id }
-            if on { s.saved.strips.push(id) } else { s.saved.paged.push(id) }
+            let own = nanga.core.Layout { source: r.source.id.clone(), book: r.book.id.clone(), strip: on }
+            s.saved.layouts.retain { one => one.source != own.source || one.book != own.book }
+            s.saved.layouts.push(own)
             s.is_changed = true
         },
         .Scroll { x, y, dx, dy } => if s.reader is .Some(open) { if open.strip == .Some(true) { s.slide(dy) } } else { let _ = s.scroll.wheel(x, y, dx, dy) },

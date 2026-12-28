@@ -198,7 +198,7 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
 
 priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     let full = s.window
-    let foot: f32 = if s.is_narrow() { 60.0 } else { 0.0 }
+    let foot: f32 = if s.has_foot() { 60.0 } else { 0.0 }
     let room = nako.ui.spot(0.0, 56.0, full.w, full.h - 56.0 - foot)
     let is_strip = open.strip == .Some(true)
     s.paper.open(room)
@@ -228,11 +228,11 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     s.paper.open(bar)
     s.paper.icon_button(nako.ui.spot(12.0, 10.0, 36.0, 36.0), nako.ui.IconButton { label: "Back", icon: BACK.clone(), size: 20.0 }, .Back)
     let modes: [Msg; 2] = [.Strip(false), .Strip(true)]
-    let layout = nako.ui.Segments { label: "Layout", words: ["Pages", "Strip"], picked: if is_strip { 1 } else { 0 } }
+    let layout = nako.ui.Segments { label: "Layout", words: ["Pages", "Scroll"], picked: if is_strip { 1 } else { 0 } }
     let count = if open.links.is_empty() { "" } else { "${open.page + 1} / ${open.links.len()}" }
     let w = std.f32.max(0.0, full.w - if foot > 0.0 { 156.0 } else { 340.0 })
     s.paper.write(nako.ui.spot(56.0 + w + 8.0, 10.0, 76.0, 36.0), count, nako.ui.Type { align: .Right, ..GREY })
-    let title = if foot > 0.0 { r.about.chapters[open.chapter].title.clone() } else { "${r.book.title} · ${r.about.chapters[open.chapter].title}" }
+    let title = if s.is_narrow() { r.about.chapters[open.chapter].title.clone() } else { "${r.book.title} · ${r.about.chapters[open.chapter].title}" }
     s.paper.write(nako.ui.spot(56.0, 10.0, w, 36.0), s.paper.short(title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
     if foot > 0.0 { s.paper.open(nako.ui.spot(0.0, full.h - foot, full.w, foot)) }
     s.paper.segments(if foot > 0.0 { nako.ui.spot((full.w - 200.0) / 2.0, full.h - 50.0, 200.0, 40.0) } else { nako.ui.spot(full.w - 172.0, 10.0, 160.0, 36.0) }, layout, modes)
@@ -260,19 +260,21 @@ pub fn State.compose(mut s: State) {
     let full = s.window
     let narrow = s.is_narrow()
     s.pad = if narrow { 16.0 } else { 24.0 }
+    let has_foot = s.has_foot()
     s.paper = nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_still: s.over != .Nothing, is_touch: s.is_touch }
     if s.reader is .Some(open) && s.reading is .Some(r) { s.reader_page(r.clone(), open.clone()) } else {
-        let side_w = if narrow { 0.0f32 } else { s.side.width(full.w) }
-        let room = nako.ui.spot(side_w, 0.0, full.w - side_w, full.h - if narrow { 60.0f32 } else { 0.0f32 })
+        let side_w = if has_foot { 0.0f32 } else { s.side.width(full.w) }
+        let room = nako.ui.spot(side_w, 0.0, full.w - side_w, full.h - if has_foot { 60.0f32 } else { 0.0f32 })
         let from = nako.ui.Spot {}
         if s.reading is .Some(r) { s.book_page(room, r.clone()) } else { match s.tab {
             .Search => s.search_page(room), .Library => s.library_page(room), .Browse => from = s.browse_page(room), .Extensions => s.extensions_page(room),
         } }
-        if narrow {
+        if has_foot {
             s.paper.open(nako.ui.spot(0.0, room.h, full.w, 60.0))
             let places: [Msg; 4] = [.Go(.Search), .Go(.Library), .Go(.Browse), .Go(.Extensions)]
             let picked: u64 = match s.tab { .Search => 0, .Library => 1, .Browse => 2, .Extensions => 3 }
-            s.paper.segments(nako.ui.spot(s.pad, full.h - 50.0, full.w - s.pad * 2.0, 40.0), nako.ui.Segments { label: "Go to", words: ["Search", "Library", "Browse", "Extensions"], picked }, places)
+            let w = std.f32.min(full.w - s.pad * 2.0, 480.0)
+            s.paper.segments(nako.ui.spot((full.w - w) / 2.0, full.h - 50.0, w, 40.0), nako.ui.Segments { label: "Go to", words: ["Search", "Library", "Browse", "Extensions"], picked }, places)
         } else {
             s.paper.sidebar(full, s.side, false, .Side)
             if s.side.has_room() {

@@ -25,16 +25,26 @@ pub struct Shelf { pub books: Vec<Book>, pub more: bool = false }
 
 pub struct Chapter { pub id: str, pub title: str, pub pages: u64 = 0 }
 
-/// The newest chapter comes first.
-pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [] }
+/// The newest chapter comes first. `strip` says whether it is drawn as one long strip, when the source knows.
+pub struct About { pub author: str = "", pub status: str = "", pub text: str = "", pub chapters: Vec<Chapter> = [], pub strip: Option<bool> = .None }
 
 /// How far a book has been read.
 @derive(std.Json)
 pub struct Progress { pub source: str, pub book: str, pub chapter: str, pub title: str, pub page: u64 = 0, pub done: Vec<str> = [] }
 
-/// What is kept between runs. `strips` are the sources read as one long strip, and `paged` the ones that aren't.
+/// How the reader chose to read a book: scrolling down one strip, or a page at a time.
 @derive(std.Json)
-pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub strips: Vec<str> = [], pub paged: Vec<str> = [] }
+pub struct Layout { pub source: str, pub book: str, pub strip: bool }
+
+/// What the reader chose for this book, or else what its source says. None leaves it to the pictures.
+pub fn layout_of(layouts: Vec<Layout>, source: str, book: str, about: About) -> Option<bool> {
+    for one in layouts { if one.source == source && one.book == book { return .Some(one.strip) } }
+    about.strip
+}
+
+/// What is kept between runs.
+@derive(std.Json)
+pub struct Saved { pub sources: Vec<Source> = [], pub repos: Vec<str> = [], pub library: Vec<Book> = [], pub progress: Vec<Progress> = [], pub layouts: Vec<Layout> = [] }
 
 pub fn language(code: str) -> str {
     match code { "en" => "English", "es" => "Spanish", "it" => "Italian", "ar" => "Arabic", "fr" => "French", "de" => "German", "id" => "Indonesian", "th" => "Thai", "zh" => "Chinese", "ja" => "Japanese", "ko" => "Korean", "ru" => "Russian", "pt" | "pt-br" => "Portuguese", "all" => "All", _ => code.clone() }

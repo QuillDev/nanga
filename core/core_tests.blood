@@ -54,3 +54,12 @@ test "an extension's chapters come under either name" {
     assert(about.status == "Completed" && about.text == "A tale")
     assert(about.chapters.len() == 2 && about.chapters[1].title == "/1")
 }
+
+test "a book opens the way it was last read, or else the way its source says" {
+    let long = dex_about(std.bytes.of_str(r#"{"data":{"attributes":{"status":"ongoing","tags":[{"attributes":{"name":{"en":"Long Strip"}}}]},"relationships":[]}}"#))?
+    let paged = dex_about(std.bytes.of_str(r#"{"data":{"attributes":{"status":"ongoing","tags":[{"attributes":{"name":{"en":"Comedy"}}}]},"relationships":[]}}"#))?
+    let chosen: Vec<Layout> = [Layout { source: "dex", book: "a", strip: false }]
+    assert(layout_of(chosen, "dex", "a", long) == .Some(false))
+    assert(layout_of(chosen, "dex", "b", long) == .Some(true) && layout_of(chosen, "dex", "b", paged) == .Some(false))
+    assert(layout_of(chosen, "other", "a", About {}).is_none())
+}

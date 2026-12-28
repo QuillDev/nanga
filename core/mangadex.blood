@@ -52,7 +52,12 @@ pub fn dex_about(body: [u8]) -> About fails { std.json.Bad } {
     while links.next_elem()? is .Some(link) {
         if author.is_empty() && link.field("type")?.as_str()? == "author" && link.opt_field("attributes")? is .Some(who) { author = who.field("name")?.as_str()? }
     }
-    About { author, status: named_status(about.str_or("status", "")?), text: one_line(text) }
+    let is_strip = false
+    if about.opt_field("tags")? is .Some(found) {
+        let tags = found
+        while tags.next_elem()? is .Some(tag) { if tag.field("attributes")?.field("name")?.opt_str("en")? == .Some("Long Strip") { is_strip = true } }
+    }
+    About { strip: .Some(is_strip), author, status: named_status(about.str_or("status", "")?), text: one_line(text) }
 }
 
 pub fn dex_books_url(ids: Vec<str>) -> str {
