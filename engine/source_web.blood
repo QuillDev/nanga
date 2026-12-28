@@ -101,7 +101,7 @@ priv fn hop(a: Ask, u: std.url.Url, mut jar: Jar, site: Site) -> http.ClientResp
         if kind == "" { r = with_headers(r, [("content-type", b.1.clone())]) }
         r = r.with_bytes_body(std.bytes.of_str(b.0))
     }
-    let sent = provide { PublicLookup(site.source_private), http.tls.Live } { try ask(r) }
+    let sent = provide { PublicLookup(site.source_private), http.tls.Live } { try nako_tls.ask(r) }
     let got = match move sent { .Ok(g) => g, .Err(e) => fail refused(400, if e is .Response { .. } { "A source response was too large" } else { "Couldn't reach ${u.host}" }) }
     jar.keep(u.host, got.headers)
     got
