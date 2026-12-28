@@ -96,6 +96,11 @@ test "only AniList's own link signs in, and its token can't carry anything else"
     assert signed_in("https://evil.example/#access_token=abcdefghijklmnopqrstuv", 0).is_none() && signed_in("nanga://anilist?error=denied", 0).is_none()
 }
 
+test "a pasted AniList link or number finds that entry, and anything else is a title" {
+    assert entry_id(" https://anilist.co/manga/38820/Oishinbo/ ") == .Some(38820) && entry_id("anilist.co/manga/38820") == .Some(38820) && entry_id("38820") == .Some(38820)
+    assert entry_id("20th Century Boys").is_none() && entry_id("https://anilist.co/anime/21/").is_none() && entry_id("").is_none()
+}
+
 test "a book matches on its own only when one AniList entry has its title" {
     let body = r#"{"data":{"Page":{"media":[{"id":105664,"chapters":24,"title":{"romaji":"Temppal","english":null,"native":"x"},"synonyms":["Overgeared"]},{"id":117460,"chapters":null,"title":{"romaji":"Temppal","english":"Overgeared","native":"x"},"synonyms":[]},{"id":3,"title":{"romaji":"Solo","english":"Solo!"},"synonyms":[]}]}}}"#
     let found = entries(body) ?? []

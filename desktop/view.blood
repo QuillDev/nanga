@@ -338,17 +338,27 @@ pub fn State.compose(mut s: State) {
         if s.over is .Sources { s.sources_over(full, from) }
         if s.over is .Entries && s.reading is .Some(r) {
             let found = s.entries ?? []
-            let shown = std.num.min(found.len(), std.num.max(((full.h - 260.0) / 60.0).to_u64(), 1))
-            let list_h = std.num.max(shown, 1).to_f32() * 60.0
-            let body = s.dialog("Which one is it on AniList?", list_h + 16.0 + s.answer_h())
+            let tall = s.field_h()
+            // The same height whatever is found, so the field stays put while typing.
+            let list_h = std.f32.max(60.0, std.f32.min(600.0, full.h - s.keyboard - 250.0 - tall))
+            let foot = tall + 8.0 + list_h + 16.0
+            let body = s.dialog("Which one is it on AniList?", foot + s.answer_h())
+            s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "entry", label: "Title or AniList link", text: s.entry_query.clone(), hint: "Title or AniList link" })
+            s.answers(body, foot, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
             let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
-            if found.is_empty() { s.paper.write(nako.ui.spot(body.x, body.y, body.w, 40.0), if s.entries.is_none() { "Looking" } else { "Nothing with this title" }, GREY) }
-            for i in 0..shown {
+            let list = nako.ui.spot(body.x, body.y + tall + 8.0, body.w, list_h)
+            s.scroll.areas = []
+            let moved = s.scroll.area("entries", list, 0.0, found.len().to_f32() * 60.0)
+            s.scroll_in_sheet()
+            s.paper.open(list)
+            if found.is_empty() { s.paper.write(nako.ui.spot(list.x, list.y, list.w, 40.0), if s.entries.is_none() { "Looking" } else { "Nothing found" }, GREY) }
+            for i in 0..found.len() {
                 let e = found[i].clone()
                 let is_now = e.media == now
-                s.line(nako.ui.spot(body.x, body.y + i.to_f32() * 60.0, body.w, 60.0), e.title, if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, .Some((nako.ui.Button { label: if is_now { "Chosen" } else { "Choose" }, kind: if is_now { .Quiet } else { .Main }, size: 13.0, is_off: is_now }, Msg.Track(e.media))))
+                let at = nako.ui.spot(list.x, list.y + i.to_f32() * 60.0 - moved.y, list.w, 60.0)
+                if !at.meets(list) { continue }
+                s.line(at, e.title, if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, .Some((nako.ui.Button { label: if is_now { "Chosen" } else { "Choose" }, kind: if is_now { .Quiet } else { .Main }, size: 13.0, is_off: is_now }, Msg.Track(e.media))))
             }
-            s.answers(body, list_h + 16.0, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
         }
         if s.over is .Server {
             let tall = s.field_h()
@@ -425,7 +435,12 @@ priv fn State.sources_over(mut s: State, full: nako.ui.Spot, from: nako.ui.Spot)
     s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), search)
     let at = nako.ui.spot(body.x - 14.0, body.y + tall + 8.0, body.w + 28.0, list_h)
     s.paper.list(at, "sources", rows, nako.ui.ListLook { row_h: 48.0 }, mut s.list, mut s.scroll)
-    // A finger scrolls it where it is in the window.
+    s.scroll_in_sheet()
+}
+
+/// A finger scrolls a sheet's list where it is in the window.
+priv fn State.scroll_in_sheet(mut s: State) {
+    if !s.is_narrow() { return }
     let top = s.sheet_top()
     for i in 0..s.scroll.areas.len() { s.scroll.areas[i].at.y += top }
 }
@@ -467,7 +482,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if !s.toast.is_empty() { v.stack("notice", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => s.notice.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) } }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
-        if s.over is .Repo | .Server { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
+        if s.over is .Repo | .Server | .Entries { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }
     v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Scroll { x: e.rect.x + e.x, y: e.rect.y + e.y, dx, dy }) } else { .Pass } }
 }

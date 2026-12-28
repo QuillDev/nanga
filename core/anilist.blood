@@ -73,7 +73,28 @@ pub fn update_for(read_to: u64, now: Listed) -> Option<Update> {
 
 priv fn asks(query: str, variables: str) -> str { "{\"query\":${std.json.encode(query)},\"variables\":$variables}" }
 pub fn viewer_ask() -> str { asks("query { Viewer { id name } }", "{}") }
-pub fn search_ask(title: str) -> str { asks("query ($$s: String) { Page(perPage: 10) { media(search: $$s, type: MANGA, format_not: NOVEL) { id chapters title { romaji english native } synonyms coverImage { large } } } }", "{\"s\":${std.json.encode(title)}}") }
+priv const ENTRY: str = "id chapters title { romaji english native } synonyms coverImage { large }"
+pub fn search_ask(title: str) -> str { asks("query ($$s: String) { Page(perPage: 10) { media(search: $$s, type: MANGA, format_not: NOVEL) { $ENTRY } } }", "{\"s\":${std.json.encode(title)}}") }
+
+/// The entry a pasted AniList link is for, or one typed as just its number.
+pub fn entry_id(typed: str) -> Option<u64> {
+    let text = typed.trim().clone()
+    let from: u64 = 0
+    if (try text.find("anilist.co/manga/")).ok() is .Some(at) { from = at + 17 }
+    let end = from
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    if end == from || end - from > 9 || from == 0 && end < text.len() { return .None }
+    (try std.num.parse_u64(text[from..end])).ok()
+}
+
+/// Looks for what a reader typed. A number can be an entry's or a title, such as 86, so it looks for both.
+pub fn find_ask(typed: str) -> str {
+    let text = typed.trim().clone()
+    let .Some(id) = entry_id(text) else { return search_ask(text) }
+    let exact = "Exact: Page(perPage: 1) { media(id: $$id, type: MANGA) { $ENTRY } }"
+    if text.contains("/") { return asks("query ($$id: Int) { $exact }", "{\"id\":$id}") }
+    asks("query ($$id: Int, $$s: String) { $exact Page(perPage: 10) { media(search: $$s, type: MANGA, format_not: NOVEL) { $ENTRY } } }", "{\"id\":$id,\"s\":${std.json.encode(text)}}")
+}
 pub fn listed_ask(media: u64) -> str { asks("query ($$id: Int) { Media(id: $$id, type: MANGA) { chapters mediaListEntry { status progress } } }", "{\"id\":$media}") }
 pub fn save_ask(media: u64, to: Update) -> str { asks("mutation ($$id: Int, $$p: Int, $$s: MediaListStatus) { SaveMediaListEntry(mediaId: $$id, progress: $$p, status: $$s) { progress } }", "{\"id\":$media,\"p\":${to.progress},\"s\":${std.json.encode(to.status)}}") }
 
@@ -83,8 +104,12 @@ pub fn viewer_name(body: str) -> Option<str> { let n = word(part(data(body)?, "V
 
 pub fn entries(body: str) -> Option<Vec<Entry>> {
     let out: Vec<Entry> = []
-    for m in items(part(part(data(body)?, "Page"), "media")) {
+    let all = data(body)?
+    let found = items(part(part(all, "Exact"), "media"))
+    for m in items(part(part(all, "Page"), "media")) { found.push(m.clone()) }
+    for m in found {
         let media = part(m, "id").as_u64() ?? continue
+        if out.any({ e => e.media == media }) { continue }
         let names = [n.clone() for n in [word(part(m, "title"), "english"), word(part(m, "title"), "romaji"), word(part(m, "title"), "native")] if !n.is_empty()]
         for one in items(part(m, "synonyms")) { if one.as_str() is .Some(n) { names.push(n.clone()) } }
         if names.is_empty() { continue }

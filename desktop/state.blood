@@ -102,6 +102,10 @@ pub struct State {
     pub link: str = ""
     /// What the book being read could be on AniList. None while it is looked up.
     pub entries: Option<Vec<nanga.core.Entry>> = .None
+    /// What is typed to find another one, when it last changed, and the search `entries` answers.
+    pub entry_query: str = ""
+    pub entry_at: Option<u64> = .None
+    pub entry_ask: str = ""
     pub is_syncing: bool = false
     pub sync_at: u64 = 0
     pub server_url: str = ""
@@ -158,9 +162,19 @@ pub fn State.more(mut s: State) {
 
 /// Searches once typing has stopped for a moment.
 pub fn State.search_soon(mut s: State) {
+    if s.over is .Entries && s.entry_at is .Some(at) && s.now > at + 500_000_000 { s.find_entries() }
     if !(s.typed_at is .Some(at) && s.now > at + 500_000_000) { return }
     s.is_dirty = true
     if s.tab is .Search { s.search() } else { let id = s.browse.source.clone(); s.show_source(id) }
+}
+
+/// Looks on AniList for what is typed, or for the book's own title.
+priv fn State.find_entries(mut s: State) {
+    s.entry_at = .None
+    let .Some(r) = s.reading else { return }
+    let ask = if s.entry_query.trim().is_empty() { nanga.core.search_ask(r.book.title) } else { nanga.core.find_ask(s.entry_query) }
+    s.entry_ask = ask.clone()
+    s.asks.push(.Match { source: r.source.id.clone(), book: r.book.id.clone(), ask })
 }
 
 pub fn State.go(mut s: State, tab: Tab) {
@@ -337,6 +351,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             "in source" => { s.source_query = text.clone(); s.typed_at = .Some(s.now) },
             "narrow" => { s.narrow = text.clone(); s.list.active = 0 },
             "repo" => s.repo = text.clone(),
+            "entry" => { s.entry_query = text.clone(); s.entry_at = .Some(s.now) },
             "server" => s.server_url = text.clone(),
             "code" => s.server_code = text.clone(),
             _ => (),
@@ -345,7 +360,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             .Repo => s.on(.AddRepo),
             .Server => s.on(.AddServer),
             .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
-            .Entries => (),
+            .Entries => if s.entry_at is .Some(_) { s.entry_at = .Some(0) },
             .Nothing => if s.typed_at is .Some(_) { s.typed_at = .Some(0) },
         },
         .Back => if s.over != .Nothing { s.over = .Nothing; s.sheet_pull = .None; s.toast = "" } else if s.reader is .Some(_) { s.reader = .None; s.turn += 1 } else { s.reading = .None },
@@ -406,10 +421,12 @@ pub fn State.on(mut s: State, msg: Msg) {
         .Welcomed => { s.saved.welcomed = true; s.is_changed = true; s.tab = .Search },
         .Connect => { s.saved.connecting = true; s.is_changed = true; s.link = nanga.core.sign_in_url(s.client) },
         .Disconnect => s.sign_out(),
-        .PickEntry => if s.reading is .Some(r) {
+        .PickEntry => if s.reading is .Some(_) {
             s.over = .Entries
             s.entries = .None
-            s.asks.push(.Match { source: r.source.id.clone(), book: r.book.id.clone(), title: r.book.title.clone() })
+            s.entry_query = ""
+            s.scroll.set("entries", nako.ui.Offset {})
+            s.find_entries()
         },
         .Track(media) => if s.reading is .Some(r) {
             s.over = .Nothing
@@ -444,7 +461,7 @@ pub fn State.hear(mut s: State, news: News) {
             if got is .Some(a) {
                 s.count_done(source, book.id, a.chapters)
                 if s.saved.anilist.is_some() && s.tracked(source, book.id).is_none() {
-                    if a.anilist > 0 { s.track(source, book.id, a.anilist, book.title) } else { s.asks.push(.Match { source, book: book.id.clone(), title: book.title.clone() }) }
+                    if a.anilist > 0 { s.track(source, book.id, a.anilist, book.title) } else { s.asks.push(.Match { source, book: book.id.clone(), ask: nanga.core.search_ask(book.title) }) }
                 }
             }
         },
@@ -475,10 +492,11 @@ pub fn State.hear(mut s: State, news: News) {
             s.is_changed = true
             s.toast = "Connected to AniList as ${account.name}"
         } else { s.toast = "Couldn't sign in to AniList. Try again" },
-        .Matched { source, book, got } => if s.reading is .Some(r) && r.source.id == source && r.book.id == book {
+        .Matched { source, book, ask, got } => if s.reading is .Some(r) && r.source.id == source && r.book.id == book {
             let found = got ?? []
-            s.entries = .Some(found.clone())
-            if s.over != .Entries && got.is_some() && s.tracked(source, book).is_none() && nanga.core.sure_match(r.book.title, found) is .Some(e) { s.track(source, book, e.media, e.title) }
+            // Something else may have been typed since.
+            if ask == s.entry_ask { s.entries = .Some(found.clone()); s.scroll.set("entries", nako.ui.Offset {}) }
+            if s.over != .Entries && ask == nanga.core.search_ask(r.book.title) && got.is_some() && s.tracked(source, book).is_none() && nanga.core.sure_match(r.book.title, found) is .Some(e) { s.track(source, book, e.media, e.title) }
         },
         .Shared { server, how, got } => {
             s.is_sharing = false
