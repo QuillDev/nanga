@@ -6,7 +6,7 @@ priv const MOST_ASKS: u64 = 300
 /// Wrong sync codes a visitor may try in a minute.
 priv const MOST_TRIES: u64 = 10
 priv const MOST_SYNC: u64 = 8_388_608
-priv const TYPES: [(str, str); 5] = [(".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8")]
+priv const TYPES: [(str, str); 6] = [(".png", "image/png"), (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8")]
 
 /// Keeps sources away from this machine's own public address, where some services trust local callers.
 layer Elsewhere(denied: Vec<str>): http.HostLookup needs { http.HostLookup } {
