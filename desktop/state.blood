@@ -58,6 +58,8 @@ pub struct State {
     pub is_touch: bool = false
     /// How much of the window's bottom a phone's keyboard covers.
     pub keyboard: f32 = 0.0
+    /// How far the real window goes on below `window`, behind a phone's gesture bar.
+    pub under: f32 = 0.0
     /// Extensions come with the app and can't be added, as in a browser.
     pub is_fixed: bool = false
     /// How far sideways a swipe has moved the page.

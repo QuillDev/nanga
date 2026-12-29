@@ -334,7 +334,10 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     s.paper.write(nako.ui.spot(56.0 + w + 8.0, 10.0, 76.0, 36.0), count, nako.ui.Type { align: .Right, ..GREY })
     let title = if s.is_narrow() { r.about.chapters[open.chapter].title.clone() } else { "${r.book.title} · ${r.about.chapters[open.chapter].title}" }
     s.paper.write(nako.ui.spot(56.0, 10.0, w, 36.0), s.paper.short(title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
-    if foot > 0.0 { s.paper.open(nako.ui.spot(0.0, full.h - foot, full.w, foot)) }
+    if foot > 0.0 {
+        s.paper.open(nako.ui.spot(0.0, full.h - foot, full.w, foot + s.under))
+        layout.reach = .Some(nako.ui.spot((full.w - 280.0) / 2.0, full.h - foot, 280.0, foot + s.under))
+    }
     s.paper.segments(if foot > 0.0 { nako.ui.spot((full.w - 200.0) / 2.0, full.h - 50.0, 200.0, 40.0) } else { nako.ui.spot(full.w - 172.0, 10.0, 160.0, 36.0) }, layout, modes)
 }
 /// A page fitted in the window, `dx` to the side of its place.
@@ -373,11 +376,12 @@ pub fn State.compose(mut s: State) {
             .Library => s.library_page(room), .Browse => from = s.browse_page(room), .Extensions => s.extensions_page(room),
         } }
         if has_foot {
-            s.paper.open(nako.ui.spot(0.0, room.h, full.w, 60.0))
+            let strip = nako.ui.spot(0.0, room.h, full.w, 60.0 + s.under)
+            s.paper.open(strip)
             let places: [Msg; 3] = [.Go(.Library), .Go(.Browse), .Go(.Extensions)]
             let picked: u64 = match s.tab { .Library => 0, .Browse => 1, .Extensions => 2 }
             let w = std.f32.min(full.w - s.pad * 2.0, 480.0)
-            s.paper.segments(nako.ui.spot((full.w - w) / 2.0, full.h - 50.0, w, 40.0), nako.ui.Segments { label: "Go to", words: ["Library", "Browse", "Settings"], picked, icons: [one.clone() for one in TAB_ICONS] }, places)
+            s.paper.segments(nako.ui.spot((full.w - w) / 2.0, full.h - 50.0, w, 40.0), nako.ui.Segments { label: "Go to", words: ["Library", "Browse", "Settings"], picked, icons: [one.clone() for one in TAB_ICONS], reach: .Some(strip) }, places)
         } else {
             s.paper.sidebar(full, s.side, false, .Side)
             if s.side.has_room() {
@@ -444,7 +448,7 @@ priv fn State.field_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 }
 priv fn State.answer_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
 
 /// Opens a dialog and returns the room for its content.
-priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot { s.paper.phone_modal(s.window, s.keyboard, nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, s.sheet_pull, .Back) }
+priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot { s.paper.phone_modal(s.window, s.keyboard, nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, s.sheet_pull, .Back, s.under) }
 
 /// A dialog's buttons, `y` down its body.
 priv fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) { s.paper.phone_answers(body, body.y + y, s.answer_h(), all) }

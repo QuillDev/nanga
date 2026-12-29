@@ -44,7 +44,7 @@ public final class MainActivity extends ComponentActivity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0A0A0A);
         root.addView(view);
-        KeyboardRoom.follow(root, points -> say("keyboard " + points));
+        KeyboardRoom.follow(root, (keyboard, bar) -> say("keyboard " + keyboard + " " + bar));
         setContentView(root);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

@@ -78,7 +78,8 @@ pub fn State.turn_window(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, c
         if move r.take_slot(slot) is .Some(lw) {
             defer r.restore_slot(slot, move lw)
             let size = lw.session.scene.vp()
-            if size.w > 0.0 && (size.w != s.window.w || size.h != s.window.h) { s.window = nako.ui.spot(0.0, 0.0, size.w, size.h); s.is_dirty = true }
+            let h = std.f32.max(0.0, size.h - s.under)
+            if size.w > 0.0 && (size.w != s.window.w || h != s.window.h) { s.window = nako.ui.spot(0.0, 0.0, size.w, h); s.is_dirty = true }
             let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
             if x != s.pointer_x || y != s.pointer_y { s.pointer_x = x; s.pointer_y = y; s.list.has_moved = true; if s.paper.follows_pointer { s.is_dirty = true } }
             if !s.wants.is_empty() && labelled(lw.session.scene, s.wants) is .Some(id) {
