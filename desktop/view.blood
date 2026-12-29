@@ -139,7 +139,7 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
     s.paper.block(nako.ui.spot(at.x, at.y + at.h - 1.0, at.w, 1.0), nako.ui.LINE, 0.0)
 }
 
-/// An AniList entry to pick. The one already picked only closes the list.
+/// An AniList entry to pick, or to unpick when it is the one already picked.
 priv fn State.entry_line(mut s: State, at: nako.ui.Spot, list: nako.ui.Spot, e: nanga.core.Entry, is_now: bool) {
     if !at.meets(list) { return }
     if is_now { s.paper.block(nako.ui.spot(at.x, at.y + 1.0, at.w, at.h - 2.0), nako.ui.FILL, ROUND) }
@@ -153,9 +153,9 @@ priv fn State.entry_line(mut s: State, at: nako.ui.Spot, list: nako.ui.Spot, e: 
     } else if e.cover.is_empty() || p.failed { s.paper.block(art, nako.ui.LINE, 8.0) } else { s.paper.bar(art) }
     let w = at.w - 66.0 - 44.0
     s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 18.0, w, 22.0), s.paper.short(e.title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
-    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 41.0, w, 20.0), if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, GREY)
+    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 41.0, w, 20.0), if e.chapters > 0 { "${e.chapters} chapters" } else if e.also.is_empty() { "Picked before" } else { "Ongoing" }, GREY)
     if is_now { s.paper.icon(nako.ui.spot(at.x + at.w - 32.0, at.y + (at.h - 18.0) / 2.0, 18.0, 18.0), TICK, nako.ui.INK) }
-    s.paper.press(at.cut(list), e.title, ROUND, is_now, .Some(nako.ui.INK), if is_now { .Back } else { .Track(e.media) })
+    s.paper.press(at.cut(list), e.title, ROUND, is_now, .Some(nako.ui.INK), if is_now { .Track(0) } else { .Track(e.media) })
 }
 
 /// A line for something under way.
@@ -391,7 +391,7 @@ pub fn State.compose(mut s: State) {
         s.paper.is_still = false
         if s.over is .Sources { s.sources_over(full, from) }
         if s.over is .Entries && s.reading is .Some(r) {
-            let found = s.entries ?? []
+            let found = (s.entries ?? []).clone()
             let tall = s.field_h()
             // The same height whatever is found, so the field stays put while typing.
             let list_h = std.f32.max(ENTRY_H, std.f32.min(ENTRY_H * 7.0, full.h - s.keyboard - 250.0 - tall))
@@ -399,10 +399,8 @@ pub fn State.compose(mut s: State) {
             let body = s.dialog("Track on AniList", foot + s.answer_h())
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "entry", label: "Title or AniList link", text: s.entry_query.clone(), hint: "Title or AniList link" })
             let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
-            // Small and away from Done, which is where a finger goes to leave.
-            let stop = nako.ui.Button { label: "Don't track", size: 13.0 }
-            let stop_w = s.paper.button_width(stop, 14.0)
-            if now > 0 { s.paper.button(if s.is_narrow() { nako.ui.spot(body.x + body.w - stop_w, body.y - 48.0, stop_w, 32.0) } else { nako.ui.spot(body.x, body.y + foot + 3.0, stop_w, 32.0) }, stop, .Track(0)) }
+            // The one picked shows even when it isn't among what was found, or it couldn't be unpicked.
+            if now > 0 && s.entries.is_some() && !found.any({ e => e.media == now }) && s.tracked(r.source.id, r.book.id) is .Some(t) { found.insert(0, nanga.core.Entry { media: now, title: t.title.clone() }) ?? () }
             s.answers(body, foot, [(nako.ui.Button { label: "Done", kind: .Main }, Msg.Back)])
             let list = nako.ui.spot(body.x - 8.0, body.y + tall + 8.0, body.w + 16.0, list_h)
             s.scroll.areas = []

@@ -441,7 +441,8 @@ pub fn State.on(mut s: State, msg: Msg) {
             s.find_entries()
         },
         .Track(media) => if s.reading is .Some(r) {
-            s.over = .Nothing
+            // Unpicking leaves the list open, to pick another.
+            if media > 0 { s.over = .Nothing }
             let title = ""
             for e in s.entries ?? [] { if e.media == media { title = e.title.clone() } }
             s.track(r.source.id, r.book.id, media, title)
