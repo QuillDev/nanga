@@ -3,6 +3,8 @@ namespace nanga.desktop
 
 priv const GAP: f32 = 18.0
 priv const ROUND: f32 = 14.0
+priv const ENTRY_H: f32 = 80.0
+priv const TICK: str = "M20 6 9 17l-5-5"
 priv const TAB_ICONS: [str; 3] = [
     "m16 6 4 14M12 6v14M8 8v12M4 4v16",
     "m21 21-4.34-4.34M19 11a8 8 0 1 1-16 0a8 8 0 0 1 16 0",
@@ -135,6 +137,25 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
     s.paper.write(first, s.paper.short(name, 14.0, nako.ui.MEDIUM, first.w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
     s.paper.write(second, s.paper.short(note, 14.0, nako.ui.REGULAR, second.w), GREY)
     s.paper.block(nako.ui.spot(at.x, at.y + at.h - 1.0, at.w, 1.0), nako.ui.LINE, 0.0)
+}
+
+/// An AniList entry to pick. The one already picked only closes the list.
+priv fn State.entry_line(mut s: State, at: nako.ui.Spot, list: nako.ui.Spot, e: nanga.core.Entry, is_now: bool) {
+    if !at.meets(list) { return }
+    if is_now { s.paper.block(nako.ui.spot(at.x, at.y + 1.0, at.w, at.h - 2.0), nako.ui.FILL, ROUND) }
+    let art = nako.ui.spot(at.x + 8.0, at.y + 7.0, 44.0, 66.0)
+    if !e.cover.is_empty() { s.needs.push(Need { link: nanga.core.Link { url: e.cover.clone() }, is_cover: true }) }
+    let p = s.pictures.lookup(e.cover) ?? Picture {}
+    if !p.id.is_none() {
+        let shown = nako.ui.image_shown(p.since, s.now)
+        if shown < 1.0 { s.is_fading = true }
+        s.paper.image(art, nako.ui.Image { id: p.id, w: p.w, h: p.h }, 8.0, shown)
+    } else if e.cover.is_empty() || p.failed { s.paper.block(art, nako.ui.LINE, 8.0) } else { s.paper.bar(art) }
+    let w = at.w - 66.0 - 44.0
+    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 18.0, w, 22.0), s.paper.short(e.title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
+    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 41.0, w, 20.0), if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, GREY)
+    if is_now { s.paper.icon(nako.ui.spot(at.x + at.w - 32.0, at.y + (at.h - 18.0) / 2.0, 18.0, 18.0), TICK, nako.ui.INK) }
+    s.paper.press(at.cut(list), e.title, ROUND, is_now, .Some(nako.ui.INK), if is_now { .Back } else { .Track(e.media) })
 }
 
 /// A line for something under way.
@@ -373,31 +394,29 @@ pub fn State.compose(mut s: State) {
             let found = s.entries ?? []
             let tall = s.field_h()
             // The same height whatever is found, so the field stays put while typing.
-            let list_h = std.f32.max(60.0, std.f32.min(600.0, full.h - s.keyboard - 250.0 - tall))
+            let list_h = std.f32.max(ENTRY_H, std.f32.min(ENTRY_H * 7.0, full.h - s.keyboard - 250.0 - tall))
             let foot = tall + 8.0 + list_h + 16.0
-            let body = s.dialog("Which one is it on AniList?", foot + s.answer_h())
+            let body = s.dialog("Track on AniList", foot + s.answer_h())
             s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "entry", label: "Title or AniList link", text: s.entry_query.clone(), hint: "Title or AniList link" })
-            s.answers(body, foot, [(nako.ui.Button { label: "Don't track" }, Msg.Track(0))])
             let now = if s.tracked(r.source.id, r.book.id) is .Some(t) { t.media } else { 0 }
-            let list = nako.ui.spot(body.x, body.y + tall + 8.0, body.w, list_h)
+            // Small and away from Done, which is where a finger goes to leave.
+            let stop = nako.ui.Button { label: "Don't track", size: 13.0 }
+            let stop_w = s.paper.button_width(stop, 14.0)
+            if now > 0 { s.paper.button(if s.is_narrow() { nako.ui.spot(body.x + body.w - stop_w, body.y - 48.0, stop_w, 32.0) } else { nako.ui.spot(body.x, body.y + foot + 3.0, stop_w, 32.0) }, stop, .Track(0)) }
+            s.answers(body, foot, [(nako.ui.Button { label: "Done", kind: .Main }, Msg.Back)])
+            let list = nako.ui.spot(body.x - 8.0, body.y + tall + 8.0, body.w + 16.0, list_h)
             s.scroll.areas = []
-            let moved = s.scroll.area("entries", list, 0.0, found.len().to_f32() * 60.0)
+            let moved = s.scroll.area("entries", list, 0.0, found.len().to_f32() * ENTRY_H)
             s.paper.open(list)
             if s.entries.is_none() {
-                for i in 0..(list_h / 60.0).to_u64() {
-                    let y = list.y + i.to_f32() * 60.0
-                    s.paper.loading_line(nako.ui.spot(list.x, y + 6.0, list.w - 110.0, 26.0), i)
-                    s.paper.bar(nako.ui.spot(list.x, y + 34.0, 76.0, 12.0))
-                    s.paper.bar(nako.ui.spot(list.x + list.w - 76.0, y + 14.0, 76.0, 32.0))
+                for i in 0..(list_h / ENTRY_H).to_u64() {
+                    let y = list.y + i.to_f32() * ENTRY_H
+                    s.paper.bar(nako.ui.spot(list.x + 8.0, y + 7.0, 44.0, 66.0))
+                    s.paper.loading_line(nako.ui.spot(list.x + 66.0, y + 16.0, list.w - 110.0, 22.0), i)
+                    s.paper.bar(nako.ui.spot(list.x + 66.0, y + 46.0, 76.0, 12.0))
                 }
-            } else if found.is_empty() { s.paper.write(nako.ui.spot(list.x, list.y, list.w, 40.0), "Nothing found", GREY) }
-            for i in 0..found.len() {
-                let e = found[i].clone()
-                let is_now = e.media == now
-                let at = nako.ui.spot(list.x, list.y + i.to_f32() * 60.0 - moved.y, list.w, 60.0)
-                if !at.meets(list) { continue }
-                s.line(at, e.title, if e.chapters > 0 { "${e.chapters} chapters" } else { "Ongoing" }, .Some((nako.ui.Button { label: if is_now { "Chosen" } else { "Choose" }, kind: if is_now { .Quiet } else { .Main }, size: 13.0, is_off: is_now }, Msg.Track(e.media))))
-            }
+            } else if found.is_empty() { s.paper.write(nako.ui.spot(body.x, list.y, body.w, 40.0), "Nothing found", GREY) }
+            for i in 0..found.len() { s.entry_line(nako.ui.spot(list.x, list.y + i.to_f32() * ENTRY_H - moved.y, list.w, ENTRY_H), list, found[i], found[i].media == now) }
         }
         if s.over is .Server {
             let tall = s.field_h()
@@ -474,7 +493,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
-        s.paper.show_pulled(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }, { y => Msg.PullSheet(y) })
+        s.paper.show_pulled(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }, { y => Msg.PullSheet(y) }, { x, y, dx, dy => .Some(Msg.Scroll { x, y, dx, dy }) })
         if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
