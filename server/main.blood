@@ -6,7 +6,7 @@ priv const MOST_ASKS: u64 = 300
 /// Wrong sync codes a visitor may try in a minute.
 priv const MOST_TRIES: u64 = 10
 priv const MOST_SYNC: u64 = 8_388_608
-priv const TYPES: [(str, str); 6] = [(".png", "image/png"), (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8")]
+priv const TYPES: [(str, str); 7] = [(".png", "image/png"), (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"), (".wgsl", "text/plain; charset=utf-8"), (".woff2", "font/woff2")]
 
 /// Keeps sources away from this machine's own public address, where some services trust local callers.
 layer Elsewhere(denied: Vec<str>): http.HostLookup needs { http.HostLookup } {
@@ -163,7 +163,7 @@ priv fn serve(port: u16, all: Shared) -> u8 needs { nanga.desktop.Web, std.sys.S
 pub fn main() -> u8 {
     let how = provide { std.sys.Host } { std.os.args() }
     if how.get_cloned(0) == .Some("plugin") { return provide { nako_quickjs.C } { nanga.engine.plugin_main(how.get_cloned(1) ?? "") } }
-    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.PoolTasks } {
         let key = std.sys.Env.var("NANGA_KEY") ?? ""
         if key.len() < 32 || how.len() != 3 { std.sys.Stdio.eprintln("usage: NANGA_KEY=<32 or more characters> nanga-server PORT SITE_DIR EXTENSIONS_DIR"); return 2 }
         let denied = [a.trim().clone() for a in (std.sys.Env.var("NANGA_DENY") ?? "").split(",") if !a.trim().is_empty()]
