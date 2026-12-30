@@ -1,0 +1,1 @@
+Package { name: "nanga", entry: "nanga.desktop.main" }

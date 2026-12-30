@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-build/web}
-export BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.24/blood}
+export BLOOD=${BLOOD:-$HOME/.blood/toolchains/v0.0.27/blood}
 rm -rf "$out"; mkdir -p "$out/site"
 bash quickjs/fetch.sh
 sh nako-native/scripts/build-wasm.sh nanga.web "$out/site"

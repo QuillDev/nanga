@@ -15,12 +15,16 @@ const words = (at, n) => decoder.decode(new Uint8Array(page.wasm.memory.buffer, 
 
 // Lends each list of bytes to `call` as an address and a length.
 function lend(lists, call) {
-  const e = page.wasm, held = lists.map(b => [e.blood_alloc(Math.max(b.length, 1), 16) >>> 0, b])
+  if (page.signal.aborted) return
   try {
+    const e = page.wasm, held = lists.map(b => [e.blood_alloc(Math.max(b.length, 1), 16) >>> 0, b])
     if (held.some(([at]) => !at)) throw Error('Out of memory')
     for (const [at, b] of held) new Uint8Array(e.memory.buffer, at, b.length).set(b)
-    return call(...held.flatMap(([at, b]) => [at, b.length]))
-  } finally { for (const [at, b] of held) if (at) e.blood_free(at, Math.max(b.length, 1)) }
+    const result = call(...held.flatMap(([at, b]) => [at, b.length]))
+    // A trap retires the instance, so even freeing the buffers must wait for success.
+    if (!page.signal.aborted) for (const [at, b] of held) e.blood_free(at, Math.max(b.length, 1))
+    return result
+  } catch (error) { page.fail(error); throw error }
 }
 
 const pause = ms => new Promise(done => setTimeout(done, ms))
@@ -75,8 +79,8 @@ try {
   page = await createWindow({
     onError,
     imports: {
-      nanga_ask: (at, n) => { ask(words(at, n)).catch(onError) },
-      nanga_picture: (at, n, isCover) => { show(words(at, n), isCover !== 0).catch(onError) },
+      nanga_ask: (at, n) => { ask(words(at, n)).catch(page.fail) },
+      nanga_picture: (at, n, isCover) => { show(words(at, n), isCover !== 0).catch(page.fail) },
       nanga_save: (at, n) => { try { localStorage.setItem(KEY, words(at, n)) } catch (error) { console.warn(error) } },
     },
   })
@@ -86,4 +90,4 @@ try {
   id = lend([sources, encoder.encode(saved)], (...at) => page.wasm.native_open(innerWidth, innerHeight, isTouch, ...at))
   if (!id) throw Error('The window could not open.')
   page.run(() => page.wasm.native_turn(id, Math.floor(Date.now() / 1000)))
-} catch (error) { page?.stop(); onError(error) }
+} catch (error) { if (page) page.fail(error); else onError(error) }
