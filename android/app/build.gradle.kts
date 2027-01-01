@@ -19,7 +19,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
 
     sourceSets["main"].apply {
-        java.directories.add("../../nako-native/android-view/src")
+        java.directories.add("../../nako-native/platform/android/view/src")
         jniLibs.directories.add("../blood/build/lib")
     }
 
