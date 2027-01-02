@@ -1,0 +1,23 @@
+/// Moving through chapters laid end to end in one strip.
+namespace nanga.core
+
+/// Moves by `dy` from `into` down row `at`, and gives the row at the top of the window and how far down it that is.
+/// `above` is how far over the first row the strip goes; below 0 it stops short of its top. `below` is what follows the last row, and `tall` the window.
+pub fn strip_move(rows: [f32], at: u64, into: f32, dy: f32, above: f32, below: f32, tall: f32) -> (u64, f32) {
+    if rows.len() == 0 { return (0, into) }
+    let (i, y) = (std.num.min(at, rows.len() - 1), into + dy)
+    let left = below - y
+    for k in i..rows.len() { left += rows[k] }
+    // The end stops at the window's bottom. Going down never goes back up for it.
+    if dy > 0.0 && left < tall { y -= std.f32.min(tall - left, dy) }
+    while y < 0.0 && i > 0 { i -= 1; y += rows[i] }
+    while i + 1 < rows.len() && y >= rows[i] { y -= rows[i]; i += 1 }
+    if i == 0 { y = std.f32.max(y, 0.0 - above) }
+    (i, y)
+}
+
+/// Where the top of the window is down a page whose height just became known. What was on screen stays there:
+/// the page's top when going down through it, and what follows it when going up or when it is already past.
+pub fn strip_resized(into: f32, was: f32, now: f32, goes_up: bool) -> f32 {
+    if into <= 0.0 { into } else if goes_up || into > now { std.f32.max(0.0, into + now - was) } else { into }
+}

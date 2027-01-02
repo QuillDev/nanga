@@ -32,7 +32,7 @@ pub fn hear(id: u64, reply: [u8]) {
     let news = match r.kind {
         "books" => nanga.desktop.News.Books { turn: r.turn, source: r.source.clone(), got: r.books.clone() }
         "about" => nanga.desktop.News.About { turn: r.turn, got: r.about.clone() }
-        "pages" => nanga.desktop.News.Pages { turn: r.turn, got: r.pages.clone() }
+        "pages" => nanga.desktop.News.Pages { turn: r.turn, chapter: r.chapter.clone(), got: r.pages.clone() }
         _ => return
     }
     std.hot.with_box_mut<Page, ()>(id) { mut page => page.heard.push(news.clone()) }

@@ -1,0 +1,134 @@
+/// Gets chapters one at a time, a few pages at once. The disk work happens away from the window.
+namespace nanga.desktop
+
+/// The chapter on its way. `run` tells its answers from those of one given up on, and `at` is when to go on after a failure.
+pub struct Saving { pub run: u64, pub folder: str, pub links: Vec<nanga.core.Link> = [], pub todo: Vec<u64> = [], pub flying: u64 = 0, pub got: u64 = 0, pub bytes: u64 = 0, pub tries: u64 = 0, pub at: u64 = 0 }
+
+/// Pages asked for at once.
+const MOST_SAVES: u64 = 3
+/// Failures in a row before a chapter is given up on. A site that is asked too often says no for a minute, but a page it doesn't have stays missing.
+priv const MOST_TRIES: u64 = 4
+priv const MOST_PAGE_TRIES: u64 = 2
+
+/// Goes on with the queue, and with deleting.
+pub fn State.save_on(mut s: State) {
+    for folder in s.downloads.drops { if !s.dropping.contains(folder) { s.dropping.push(folder.clone()); s.asks.push(.Drop(folder.clone())) } }
+    if s.downloads.is_paused { return }
+    if s.saving is .Some(was) {
+        if s.now < was.at { return }
+        let own = was.clone()
+        if own.links.is_empty() { if own.flying == 0 { s.list_pages(own) }; return }
+        while own.flying < MOST_SAVES && !own.todo.is_empty() {
+            let n = own.todo.try_remove(0) ?? 0
+            own.flying += 1
+            s.asks.push(.SavePage { run: own.run, folder: own.folder.clone(), n, link: own.links[n].clone() })
+        }
+        s.saving = .Some(move own)
+        return
+    }
+    for d in s.downloads.list {
+        if !d.waits() { continue }
+        s.run += 1
+        s.list_pages(Saving { run: s.run, folder: d.folder.clone() })
+        return
+    }
+}
+
+priv fn State.list_pages(mut s: State, own: Saving) {
+    for d in s.downloads.list {
+        if d.folder != own.folder { continue }
+        let .Some(source) = s.source(d.book.source) else { s.give_up(own.folder); return }
+        let next = own.clone()
+        next.flying = 1
+        s.asks.push(.SaveList { run: own.run, source, chapter: d.chapter.clone() })
+        s.saving = .Some(move next)
+        return
+    }
+}
+
+priv fn State.give_up(mut s: State, folder: str) {
+    for d in mut s.downloads.list { if d.folder == folder { d.failed = true } }
+    s.saving = .None
+    s.is_list_changed = true
+}
+
+/// Waits longer after each failure in a row. Pages that fail together count once.
+priv fn State.stumble(mut s: State, own: Saving) {
+    let next = own.clone()
+    if s.now >= own.at { next.tries += 1; next.at = s.now + next.tries * 5_000_000_000 }
+    if next.tries > if own.links.is_empty() { MOST_TRIES } else { MOST_PAGE_TRIES } { s.give_up(own.folder) } else { s.saving = .Some(move next) }
+}
+
+fn State.hear_list(mut s: State, run: u64, got: Option<Vec<nanga.core.Link>>) {
+    let .Some(was) = s.saving else { return }
+    if was.run != run { return }
+    let own = was.clone()
+    own.flying = 0
+    let links = got ?? []
+    if links.is_empty() { s.stumble(own); return }
+    own.todo = [n for n in 0..links.len()]
+    own.links = links.clone()
+    own.tries = 0
+    s.saving = .Some(move own)
+}
+
+fn State.hear_saved(mut s: State, run: u64, folder: str, n: u64, got: Option<u64>) {
+    let is_known = s.downloads.list.any({ d => d.folder == folder })
+    // It landed after its chapter was deleted.
+    if !is_known { s.dropping.retain { one => one != folder }; if !s.downloads.drops.contains(folder) { s.downloads.drops.push(folder.clone()) }; s.is_list_changed = true; return }
+    let .Some(was) = s.saving else { return }
+    if was.run != run { return }
+    let own = was.clone()
+    own.flying -= 1
+    let .Some(bytes) = got else { own.todo.push(n); s.stumble(own); return }
+    own.got += 1
+    own.bytes += bytes
+    own.tries = 0
+    if own.got < own.links.len() { s.saving = .Some(move own); return }
+    for d in mut s.downloads.list { if d.folder == folder { d.is_done = true; d.pages = own.got; d.bytes = own.bytes } }
+    s.saving = .None
+    s.is_list_changed = true
+}
+
+/// One that couldn't be deleted is tried again when the app next starts.
+fn State.hear_dropped(mut s: State, folder: str, is_gone: bool) {
+    if !is_gone { return }
+    s.dropping.retain { one => one != folder }
+    s.downloads.drops.retain { one => one != folder }
+    s.is_list_changed = true
+}
+
+fn State.save(mut s: State, picks: Vec<u64>) {
+    let .Some(r) = s.reading else { return }
+    s.run += 1
+    s.downloads.add(r.book, r.about, picks, s.wall * 1000 + s.run)
+    s.downloads.is_paused = false
+    s.is_list_changed = true
+}
+
+fn State.delete(mut s: State, folders: Vec<str>) {
+    if s.saving is .Some(own) && folders.contains(own.folder) { s.saving = .None }
+    s.downloads.drop_all(folders)
+    if !s.downloads.list.any({ d => d.waits() }) { s.downloads.is_paused = false }
+    s.is_list_changed = true
+}
+
+/// How far a chapter on its way is, from 0 to 1.
+fn State.saved_part(s: State, folder: str) -> Option<f32> {
+    if s.saving is .Some(own) && own.folder == folder && !s.downloads.is_paused { .Some(own.got.to_f32() / std.num.max(own.links.len(), 1).to_f32()) } else { .None }
+}
+
+/// Keeps one page in `root`, unless it is there already. Gives its size.
+fn save_page(root: str, folder: str, n: u64, link: nanga.core.Link) -> Option<u64> needs { nanga.engine.Online, std.sys.Fs } {
+    let path = std.path.join(std.path.join(root, folder), "$n")
+    if (try std.sys.Fs.stat(path)).ok() is .Some(had) { return .Some(had.len) }
+    let bytes = fetch(link)?
+    // Some sites answer with a page of words instead.
+    if nanga.core.picture_kind(bytes).is_none() { return .None }
+    try { std.sys.Fs.make_dir_all(std.path.join(root, folder))?; std.sys.Fs.write_atomic(path, bytes)?; .Some(bytes.len()) } catch { _ => .None }
+}
+
+fn drop_folder(root: str, folder: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(root, folder)
+    try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }; true } catch { _ => false }
+}

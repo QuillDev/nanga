@@ -1,7 +1,7 @@
 namespace nanga.desktop
 
-priv const WORKERS: u64 = 8
-/// Pictures asked for at once, which leaves workers for everything else.
+priv const WORKERS: u64 = 11
+/// Pictures asked for at once. With the pages being saved, that leaves workers for everything else.
 priv const MOST_PICTURES: u64 = 5
 priv const REPO: str = "https://raw.githubusercontent.com/QuillDev/nanga/main/extensions/index.json"
 
@@ -16,6 +16,11 @@ priv fn open_saved(path: str) -> nanga.core.Saved needs { std.sys.Fs } {
         saved
     } catch { _ => nanga.core.Saved { repos: [REPO.clone()] } }
 }
+
+priv fn open_downloads(path: str) -> nanga.core.Downloads needs { std.sys.Fs } { try { std.json.decode<nanga.core.Downloads>(std.sys.Fs.read_text(path)?)? } catch { _ => nanga.core.Downloads {} } }
+
+/// Whether it was written.
+priv fn keep(path: str, text: str) -> bool needs { std.sys.Env, std.sys.Fs } { try { std.sys.Fs.make_dir_all(folder())?; std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?; true } catch { _ => false } }
 
 priv fn focused_label(scene: ui.Scene<Msg>) -> str {
     let .Some(sem) = scene.a11y.node(scene.eph.focus) else { return "" }
@@ -40,8 +45,9 @@ priv fn labelled(scene: ui.Scene<Msg>, label: str) -> Option<ui.Id> {
 
 priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let path = std.path.join(folder(), "library.json")
+    let list_path = std.path.join(folder(), "downloads.json")
     let text = nako.native.text_sizes()
-    let s = State { text, saved: open_saved(path), is_touch: Phone.here() }
+    let s = State { text, saved: open_saved(path), downloads: open_downloads(list_path), is_touch: Phone.here() }
     // Only the phone app can be sent back to from the browser so far.
     if s.is_touch { s.client = nanga.core.ANILIST_CLIENT.clone() }
     if !s.is_touch { s.wants = "Search" }
@@ -56,9 +62,9 @@ priv fn run(asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) -> u8 nee
         if !s.link.is_empty() { Phone.tell("open ${std.mem.replace(mut s.link, "")}") }
         for ask in std.mem.replace(mut s.asks, []) { let _ = asks.send(ask.clone()) }
         if std.mem.replace(mut s.is_changed, false) {
-            let kept: bool = try { std.sys.Fs.make_dir_all(folder())?; std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(s.saved)))?; true } catch { _ => false }
-            if !kept { s.toast = "Can't save your library"; s.is_dirty = true }
+            if !keep(path, std.json.encode(s.saved)) { s.toast = "Can't save your library"; s.is_dirty = true }
         }
+        if std.mem.replace(mut s.is_list_changed, false) && !keep(list_path, std.json.encode(s.downloads)) { s.toast = "Can't save your downloads"; s.is_dirty = true }
     }
 }
 
@@ -101,6 +107,7 @@ pub fn State.turn_window(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, c
     s.search_soon()
     s.send_progress()
     s.share()
+    s.save_on()
     for n in s.needs {
         if s.loading >= MOST_PICTURES { break }
         if s.pictures.contains(n.link.url) { continue }
@@ -114,13 +121,14 @@ pub fn State.turn_window(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>, c
 pub fn start() -> u8 needs { ui.WindowHost, Phone, std.sys.Env, std.sys.Fs, Web } {
     // This app again, or on Android the program that comes with it.
     let program = std.sys.Env.var("NANGA_PLUGIN") ?? "/proc/self/exe"
+    let root = std.path.join(folder(), "downloads")
     let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move asks)
     let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move news)
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for _ in 0..WORKERS { tasks.push_linear(fork { answer(program, asks, news) }) }
+        for _ in 0..WORKERS { tasks.push_linear(fork { answer(program, root, asks, news) }) }
         let stop = std.tasks.scope_token()
         let code = run(asks, news)
         asks.close()

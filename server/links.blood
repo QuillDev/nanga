@@ -18,17 +18,6 @@ pub fn opened(key: str, token: str) -> Option<nanga.core.Link> {
     (try std.json.decode<nanga.core.Link>(std.text.from_utf8_lossy(bytes))).ok()
 }
 
-/// The kind of picture these bytes are. Anything else must not be served from this address.
-pub fn picture_kind(b: [u8]) -> Option<str> {
-    if b.len() < 12 { return .None }
-    if b[0] == 0xff && b[1] == 0xd8 { return .Some("image/jpeg") }
-    if b[0..4] == b"\x89PNG" { return .Some("image/png") }
-    if b[0..4] == b"GIF8" { return .Some("image/gif") }
-    if b[0..4] == b"RIFF" && b[8..12] == b"WEBP" { return .Some("image/webp") }
-    if b[4..12] == b"ftypavif" { return .Some("image/avif") }
-    .None
-}
-
 test "only a link the server signed opens" {
     let link = nanga.core.Link { url: "https://a.example/1.jpg", headers: [nanga.core.Header { name: "Referer", value: "https://a.example/" }] }
     let token = signed("one", link).url[3..].clone()

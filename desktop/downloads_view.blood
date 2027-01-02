@@ -1,0 +1,104 @@
+/// The downloads, and the ways to start and delete them.
+namespace nanga.desktop
+
+priv const DOWN: str = "M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5"
+priv const HERE: str = "M22 12a10 10 0 1 1-20 0a10 10 0 0 1 20 0M9 12l2 2 4-4"
+priv const ROW_H: f32 = 80.0
+
+/// A chapter's button: get it, stop it or delete it.
+fn State.download_button(mut s: State, at: nako.ui.Spot, i: u64, c: nanga.core.Chapter, d: Option<nanga.core.Download>) {
+    let .Some(own) = d else {
+        s.paper.icon(at.middle(18.0, 18.0), DOWN, nako.ui.GREY)
+        s.paper.press(at, "Download ${c.title}", at.w / 2.0, false, .Some(nako.ui.INK), .Save([i]))
+        return
+    }
+    if own.is_done {
+        s.paper.icon(at.middle(18.0, 18.0), HERE, nako.ui.INK)
+        s.paper.press(at, "Delete download of ${c.title}", at.w / 2.0, false, .Some(nako.ui.INK), .AskDelete([own.folder.clone()]))
+    } else if own.failed {
+        s.paper.icon(at.middle(18.0, 18.0), DOWN, nako.ui.GREY)
+        s.paper.press(at, "Try ${c.title} again", at.w / 2.0, false, .Some(nako.ui.INK), .Save([i]))
+    } else {
+        if s.saved_part(own.folder).is_some() { s.paper.spinner(at, 18.0) } else { s.paper.icon(at.middle(18.0, 18.0), DOWN, nako.ui.PALE) }
+        s.paper.press(at, "Stop downloading ${c.title}", at.w / 2.0, false, .Some(nako.ui.INK), .Cancel([own.folder.clone()]))
+    }
+}
+/// What a chapter's download has to say, or nothing.
+fn State.download_note(s: State, d: nanga.core.Download) -> str {
+    if d.failed { return "Failed" }
+    if s.saved_part(d.folder) is .Some(part) { "${(part * 100.0).to_u64()}%" } else if d.waits() { "Queued" } else { "" }
+}
+
+fn State.bulk_button(mut s: State, at: nako.ui.Spot) { s.paper.icon_button(at, nako.ui.IconButton { label: "Download chapters", icon: DOWN.clone(), size: 20.0 }, .AskBulk) }
+
+/// The ways to get several chapters of the open book, leaving out those that would add nothing.
+fn State.bulk_choices(s: State) -> Vec<nako.ui.Choice<Msg>> {
+    let out: Vec<nako.ui.Choice<Msg>> = []
+    let .Some(r) = s.reading else { return out }
+    let was = s.progress()
+    let last: u64 = 0
+    for (label, bulk) in [("Next chapter", nanga.core.Bulk.Next(1)), ("Next 5 chapters", .Next(5)), ("Next 10 chapters", .Next(10)), ("Unread chapters", .Unread), ("All chapters", .All)] {
+        let picks = nanga.core.to_download(r.about, s.downloads, r.source.id, r.book.id, was, bulk)
+        if picks.len() <= last { continue }
+        last = picks.len()
+        out.push(nako.ui.Choice<Msg> { label: label.clone(), msg: Msg.Save(picks) })
+    }
+    let have = [d.folder.clone() for d in s.downloads.of_book(r.source.id, r.book.id)]
+    if !have.is_empty() { out.push(nako.ui.Choice<Msg> { label: "Delete downloads", msg: Msg.AskDelete(have) }) }
+    out
+}
+
+fn State.bulk_over(mut s: State) {
+    let rows = s.bulk_choices()
+    let row_h: f32 = if s.is_narrow() { 48.0 } else { 40.0 }
+    let h = nako.ui.list_height(rows, row_h)
+    let body = s.dialog("Download", h)
+    s.scroll.areas = []
+    s.paper.list(nako.ui.spot(body.x - 14.0, body.y, body.w + 28.0, std.f32.min(h, body.h)), "bulk", rows, nako.ui.ListLook { row_h }, mut s.list, mut s.scroll)
+}
+
+fn State.delete_over(mut s: State) {
+    let n = s.doomed.len()
+    let body = s.dialog(if n == 1 { "Delete this download?" } else { "Delete $n downloads?" }, 8.0 + s.answer_h())
+    s.answers(body, 8.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Delete", kind: .Main }, Msg.Delete)])
+}
+
+/// A row for each book with a download, in the order they were started.
+fn State.downloads_page(mut s: State, room: nako.ui.Spot) {
+    s.paper.open(room)
+    s.paper.icon_button(nako.ui.spot(room.x + s.pad - 8.0, 16.0, 36.0, 36.0), nako.ui.IconButton { label: "Back", icon: BACK.clone(), size: 20.0 }, .Back)
+    s.paper.write(nako.ui.spot(room.x + s.pad + 36.0, 16.0, room.w - s.pad * 2.0 - 140.0, 36.0), "Downloads", nako.ui.Type { size: 22.0, face: nako.ui.SEMIBOLD })
+    if s.downloads.list.any({ d => d.waits() }) {
+        let is_paused = s.downloads.is_paused
+        s.paper.button(nako.ui.spot(room.x + room.w - s.pad - 92.0, 16.0, 92.0, 36.0), nako.ui.Button { label: if is_paused { "Resume" } else { "Pause" }, kind: if is_paused { .Main } else { .Quiet } }, .Pause(!is_paused))
+    }
+    let rest = nako.ui.spot(room.x, 72.0, room.w, room.h - 72.0)
+    let books: Vec<nanga.core.Book> = []
+    for d in s.downloads.list { if !books.any({ b => d.is_of(b.source, b.id) }) { books.push(d.book.clone()) } }
+    if books.is_empty() { s.empty(rest, "Chapters you download show up here"); return }
+    let moved = s.scroll.area("downloads", rest, 0.0, books.len().to_f32() * ROW_H + s.pad)
+    s.paper.open(rest)
+    for i in 0..books.len() { s.download_line(nako.ui.spot(rest.x + s.pad - 8.0, rest.y + i.to_f32() * ROW_H - moved.y, rest.w - s.pad * 2.0 + 16.0, ROW_H), rest, books[i]) }
+}
+
+priv fn State.download_line(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, book: nanga.core.Book) {
+    if !at.meets(room) { return }
+    let (here, failed, bytes): (u64, u64, u64) = (0, 0, 0)
+    let (all, waiting): (Vec<str>, Vec<str>) = ([], [])
+    for d in s.downloads.list {
+        if !d.is_of(book.source, book.id) { continue }
+        all.push(d.folder.clone())
+        if d.is_done { here += 1; bytes += d.bytes } else if d.failed { failed += 1 } else { waiting.push(d.folder.clone()) }
+    }
+    let note = if !waiting.is_empty() { "$here of ${all.len()} chapters" } else if failed > 0 { "$failed failed" } else if here == 1 { "1 chapter" } else { "$here chapters" }
+    if here > 0 { note.push(" · ${nanga.core.size_text(bytes)}") }
+    let (label, msg) = if !waiting.is_empty() { ("Cancel", Msg.Cancel(waiting)) } else if failed > 0 { ("Try again", Msg.Retry(book.clone())) } else { ("Delete", Msg.AskDelete(all)) }
+    s.cover_small(nako.ui.spot(at.x + 8.0, at.y + 7.0, 44.0, 66.0), book.cover)
+    let button = nako.ui.Button { label: label.clone(), size: 13.0 }
+    let button_w = s.paper.button_width(button, 16.0)
+    let w = at.w - 66.0 - button_w - 20.0
+    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 18.0, w, 22.0), s.paper.short(book.title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
+    s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 41.0, w, 20.0), s.paper.short(note, 14.0, nako.ui.REGULAR, w), GREY)
+    s.paper.press(at, book.title, ROUND, false, .Some(nako.ui.INK), .Open(book.clone()))
+    s.paper.button_named(nako.ui.spot(at.x + at.w - button_w - 8.0, at.y + (at.h - 32.0) / 2.0, button_w, 32.0), button, "$label ${book.title}", msg)
+}

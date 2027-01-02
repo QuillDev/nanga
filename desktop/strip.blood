@@ -1,0 +1,139 @@
+/// The chapters around the place being read. In a strip they run on into each other, and far ones are let go.
+namespace nanga.desktop
+
+/// A chapter in the reader. Its pages come later, or never when it `failed`.
+pub struct Part { pub chapter: u64, pub links: Vec<nanga.core.Link> = [], pub waits: bool = true, pub failed: bool = false }
+
+/// `parts` are neighbours, the earliest first, and `at` is the one being read. `into` is how far down `page` the window's top is, in a strip.
+/// Before the first chapter's start it can be negative. `goes_up` is the way it last moved. `is_bare` hides the controls.
+pub struct Reader { pub parts: Vec<Part>, pub at: u64 = 0, pub page: u64 = 0, pub into: f32 = 0.0, pub goes_up: bool = false, pub strip: Option<bool> = .None, pub is_bare: bool = false }
+
+pub fn Reader.now(r: Reader) -> Part { r.parts[r.at].clone() }
+fn Reader.is_strip(r: Reader) -> bool { r.strip == .Some(true) }
+
+/// The room over a chapter's first page in a strip, for its title.
+const HEAD: f32 = 96.0
+
+/// A page in a strip, with its chapter's title over the first one.
+@derive(Copy)
+struct Row { part: u64, page: u64, h: f32 }
+
+/// How tall a page is in a strip `w` wide. One that was never here is guessed.
+pub fn State.strip_height(s: State, url: str, w: f32) -> f32 { (s.sizes.lookup(url) ?? 1.5) * w }
+pub fn State.strip_width(s: State) -> f32 { std.f32.min(s.window.w, 800.0) }
+
+/// Where a strip opened at `page` starts: right under the bar.
+fn strip_start(page: u64) -> f32 { if page == 0 { HEAD - READER_BAR } else { 0.0 } }
+
+/// Every page that can be in the strip now, in order.
+fn State.rows(s: State, open: Reader) -> Vec<Row> {
+    let w = s.strip_width()
+    let out: Vec<Row> = []
+    for part in 0..open.parts.len() { for page in 0..open.parts[part].links.len() { out.push(Row { part, page, h: s.strip_height(open.parts[part].links[page].url, w) + if page == 0 { HEAD } else { 0.0 } }) } }
+    out
+}
+fn row_at(rows: Vec<Row>, part: u64, page: u64) -> u64 {
+    for i in 0..rows.len() { if rows[i].part == part && rows[i].page == page { return i } }
+    0
+}
+
+/// How tall the place held for the next chapter is. Less than the window, so the top of the window is always on a page.
+fn State.tail_height(s: State) -> f32 { HEAD + std.f32.min(s.strip_width() * 1.5, std.f32.max(0.0, s.window.h - HEAD - 8.0)) }
+fn State.lead_height(s: State) -> f32 { s.window.h * 0.6 }
+
+priv fn State.over_first(s: State, r: Reading, open: Reader) -> f32 {
+    if open.parts[0].links.is_empty() { s.lead_height() } else if nanga.core.last_readable(r.about.chapters, open.parts[0].chapter).is_some() { 0.0 } else { READER_BAR - HEAD }
+}
+priv fn State.after_last(s: State, r: Reading, open: Reader) -> f32 {
+    let last = open.parts[open.parts.len() - 1].clone()
+    if last.links.is_empty() { s.tail_height() } else if nanga.core.next_readable(r.about.chapters, last.chapter).is_some() { 0.0 } else { 140.0 }
+}
+
+/// Moves a strip, stopping at both ends. A chapter whose end was seen on the way down is finished.
+fn State.slide(mut s: State, dy: f32) {
+    let .Some(r) = s.reading else { return }
+    let .Some(open) = s.reader else { return }
+    if open.now().links.is_empty() { return }
+    let rows = s.rows(open)
+    let from = row_at(rows, open.at, open.page)
+    let (i, into) = nanga.core.strip_move([one.h for one in rows], from, open.into, dy, s.over_first(r, open), s.after_last(r, open), s.window.h)
+    let finished: Vec<u64> = []
+    if dy > 0.0 {
+        let y = 0.0 - into
+        for k in from..i { y -= rows[k].h }
+        for k in from..rows.len() {
+            y += rows[k].h
+            let part = open.parts[rows[k].part].clone()
+            if rows[k].page + 1 < part.links.len() || y > s.window.h { continue }
+            let url = part.links[rows[k].page].url.clone()
+            // One flung past before its last page came wasn't read.
+            if s.sizes.contains(url) || (s.pictures.lookup(url) ?? Picture {}).failed { finished.push(part.chapter) }
+        }
+    }
+    let next = open.clone()
+    next.at = rows[i].part
+    next.page = rows[i].page
+    next.into = into
+    if dy != 0.0 { next.goes_up = dy < 0.0; if i != from || into != open.into { next.is_bare = true } }
+    s.reader = .Some(move next)
+    let done: Vec<str> = if s.progress() is .Some(p) { p.done.clone() } else { [] }
+    if i != from || finished.any({ c => !done.contains(r.about.chapters[c].id) }) { s.mark(finished) }
+}
+
+/// Keeps the strip still when a page turns out taller or shorter than was guessed.
+fn State.resized(mut s: State, url: str, was: f32) {
+    let .Some(open) = s.reader else { return }
+    let now = open.now()
+    if !open.is_strip() || open.page >= now.links.len() || now.links[open.page].url != url { return }
+    let head = if open.page == 0 { HEAD } else { 0.0f32 }
+    let next = open.clone()
+    next.into = head + nanga.core.strip_resized(open.into - head, was, s.strip_height(url, s.strip_width()), open.goes_up)
+    s.reader = .Some(move next)
+    s.slide(0.0)
+}
+
+/// A chapter's pages from this device, or else asked for.
+fn State.part(mut s: State, r: Reading, i: u64) -> Part {
+    let chapter = r.about.chapters[i].clone()
+    if s.downloads.find(r.source.id, r.book.id, chapter.id) is .Some(d) && d.is_done { return Part { chapter: i, links: nanga.core.saved_pages(d), waits: false } }
+    s.asks.push(.Pages { turn: s.turn, source: r.source.clone(), chapter })
+    Part { chapter: i }
+}
+
+/// Asks again for a chapter that failed.
+fn State.again(mut s: State, chapter: u64) {
+    let .Some(r) = s.reading else { return }
+    let .Some(open) = s.reader else { return }
+    let next = open.clone()
+    for i in 0..next.parts.len() { if next.parts[i].chapter == chapter && next.parts[i].failed { next.parts[i] = s.part(r, chapter) } }
+    s.reader = .Some(move next)
+}
+
+/// Brings in the chapters before and after once they are near, and lets go of those far behind. Works in window heights, so the two never take turns.
+fn State.extend(mut s: State) {
+    let .Some(r) = s.reading else { return }
+    let .Some(was) = s.reader else { return }
+    if was.now().links.is_empty() { return }
+    let open = was.clone()
+    let is_strip = open.is_strip()
+    let tall = s.window.h
+    let rows = s.rows(open)
+    let here = row_at(rows, open.at, open.page)
+    let (over, left) = (open.into, 0.0 - open.into)
+    for k in 0..rows.len() { if k < here { over += rows[k].h } else { left += rows[k].h } }
+    let changed = false
+    let (first_h, last_h): (f32, f32) = (0.0, 0.0)
+    for one in rows { if one.part == 0 { first_h += one.h }; if one.part + 1 == open.parts.len() { last_h += one.h } }
+    if open.at > 0 && (!is_strip || over - first_h > tall * 4.0) { let _ = open.parts.try_remove(0); open.at -= 1; changed = true }
+    else if open.parts.len() > open.at + if is_strip { 1u64 } else { 2 } && left - last_h > tall * 5.0 { let _ = open.parts.pop() ?? Part { chapter: 0 }; changed = true }
+    let (first, last) = (open.parts[0].clone(), open.parts[open.parts.len() - 1].clone())
+    if !changed && is_strip && !first.links.is_empty() && over < tall * 2.0 && nanga.core.last_readable(r.about.chapters, first.chapter) is .Some(i) {
+        let part = s.part(r, i)
+        open.parts.insert(0, part) ?? ()
+        open.at += 1
+        changed = true
+    }
+    let is_near = if is_strip { left < tall * 4.0 } else { open.at + 1 == open.parts.len() && open.page + 3 >= last.links.len() }
+    if !changed && !last.links.is_empty() && is_near && nanga.core.next_readable(r.about.chapters, last.chapter) is .Some(i) { open.parts.push(s.part(r, i)); changed = true }
+    if changed { s.reader = .Some(move open); s.is_dirty = true }
+}

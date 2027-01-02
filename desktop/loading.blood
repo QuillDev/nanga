@@ -7,6 +7,11 @@ pub enum Ask {
     Books { turn: u64, source: nanga.core.Source, query: str, page: u64 },
     About { turn: u64, source: nanga.core.Source, book: str },
     Pages { turn: u64, source: nanga.core.Source, chapter: nanga.core.Chapter },
+    /// The pages of a chapter to download.
+    SaveList { run: u64, source: nanga.core.Source, chapter: nanga.core.Chapter },
+    SavePage { run: u64, folder: str, n: u64, link: nanga.core.Link },
+    /// Deletes a download's folder.
+    Drop(str),
     Picture { link: nanga.core.Link, is_cover: bool },
     Index { repo: str },
     Install(nanga.core.Offer),
@@ -25,7 +30,11 @@ pub enum Synced { Sent, SignedOut, Failed }
 pub enum News {
     Books { turn: u64, source: str, got: Option<nanga.core.Shelf> },
     About { turn: u64, got: Option<nanga.core.About> },
-    Pages { turn: u64, got: Option<Vec<nanga.core.Link>> },
+    Pages { turn: u64, chapter: str, got: Option<Vec<nanga.core.Link>> },
+    SaveList { run: u64, got: Option<Vec<nanga.core.Link>> },
+    /// `got` is the page's size.
+    SavedPage { run: u64, folder: str, n: u64, got: Option<u64> },
+    Dropped { folder: str, is_gone: bool },
     Picture { url: str, got: Option<image.Image> },
     Index { repo: str, got: Option<Vec<nanga.core.Offer>> },
     Installed { name: str, got: Option<nanga.core.Source> },
@@ -118,7 +127,9 @@ priv fn cover_shape(a: image.Image) -> image.Image {
 }
 
 priv fn picture(link: nanga.core.Link, is_cover: bool) -> Option<image.Image> needs { nanga.engine.Online } {
-    let bytes = fetch(link)?
+    shaped(fetch(link)?, is_cover)
+}
+priv fn shaped(bytes: Vec<u8>, is_cover: bool) -> Option<image.Image> {
     let a = (try image.decode(bytes.view_of(), image.Caps {})).ok()?
     if a.w == 0 || a.h == 0 { return .None }
     if is_cover { a = cover_shape(a) }
@@ -181,7 +192,11 @@ pub fn answer_one(program: str, ask: Ask) -> News needs { Web } {
     match ask {
         .Books { turn, source, query, page } => News.Books { turn, source: source.id.clone(), got: books(program, source, query, page) },
         .About { turn, source, book } => News.About { turn, got: about(program, source, book) },
-        .Pages { turn, source, chapter } => News.Pages { turn, got: pages(program, source, chapter) },
+        .Pages { turn, source, chapter } => News.Pages { turn, chapter: chapter.id.clone(), got: pages(program, source, chapter) },
+        .SaveList { run, source, chapter } => News.SaveList { run, got: pages(program, source, chapter) },
+        // Only `answer` has a disk.
+        .SavePage { run, folder, n, .. } => News.SavedPage { run, folder: folder.clone(), n, got: .None },
+        .Drop(folder) => News.Dropped { folder: folder.clone(), is_gone: false },
         .Picture { link, is_cover } => News.Picture { url: link.url.clone(), got: picture(link, is_cover) },
         .Index { repo } => News.Index { repo: repo.clone(), got: index(repo) },
         .SignIn(account) => News.SignedIn(match anilist(account.token, nanga.core.viewer_ask()) { .Body(b) => if nanga.core.viewer_name(b) is .Some(name) { .Some(nanga.core.Account { name, ..account.clone() }) } else { .None }, _ => .None }),
@@ -192,7 +207,15 @@ pub fn answer_one(program: str, ask: Ask) -> News needs { Web } {
     }
 }
 
-/// Answers until `asks` closes.
-pub fn answer(program: str, asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) needs { Web } {
-    while (try asks.recv()).ok() is .Some(ask) { let _ = news.send(answer_one(program, ask)) }
+/// Answers until `asks` closes. Downloads are in `root`.
+pub fn answer(program: str, root: str, asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>) needs { Web, std.sys.Fs } {
+    while (try asks.recv()).ok() is .Some(ask) {
+        let _ = news.send(match ask {
+            .SavePage { run, folder, n, link } => News.SavedPage { run, folder: folder.clone(), n, got: save_page(root, folder, n, link) },
+            .Drop(folder) => News.Dropped { folder: folder.clone(), is_gone: drop_folder(root, folder) },
+            .Picture { link, is_cover } => News.Picture { url: link.url.clone(), got: if nanga.core.saved_path(link.url) is .Some(path) { saved_picture(std.path.join(root, path)) } else { picture(link, is_cover) } },
+            _ => answer_one(program, ask),
+        })
+    }
 }
+priv fn saved_picture(path: str) -> Option<image.Image> needs { std.sys.Fs } { shaped((try std.sys.Fs.read(path)).ok()?, false) }
