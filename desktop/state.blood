@@ -12,11 +12,11 @@ pub enum Msg {
     Step(u64), Welcomed, Connect, Disconnect, PickEntry, Track(u64),
     AskServer, AddServer, DropServer, PullSheet(Option<f32>),
     /// Chapters by their place in the book's list, downloads by their folders.
-    Again(u64), Save(Vec<u64>), Cancel(Vec<str>), AskDelete(Vec<str>), Delete, AskBulk, Downloads, Pause(bool), Retry(nanga.core.Book),
+    Again(u64), Save(Vec<u64>), Cancel(Vec<str>), AskDelete(Vec<str>), Delete, AskBulk, AskUnread, Downloads, Pause(bool), Retry(nanga.core.Book),
 }
 
 @derive(Copy, Eq)
-pub enum Over { Nothing, Sources, Repo, Entries, Server, Bulk, Delete }
+pub enum Over { Nothing, Sources, Repo, Entries, Server, Bulk, Unread, Delete }
 
 /// One source's answer to a search, or the one being browsed.
 pub struct Found { pub source: str, pub books: Vec<nanga.core.Book> = [], pub page: u64 = 1, pub more: bool = false, pub waits: bool = true, pub failed: bool = false }
@@ -103,6 +103,8 @@ pub struct State {
     pub is_downloads: bool = false
     /// What the question about deleting is about.
     pub doomed: Vec<str> = []
+    /// How many unread chapters to download, as typed.
+    pub limit: str = ""
 
     pub pictures: Map<str, Picture> = Map.new()
     /// How tall the open book's pages are for their width. It outlives the pictures, so a strip keeps its shape.
@@ -369,6 +371,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             "narrow" => { s.narrow = text.clone(); s.list.active = 0 },
             "repo" => s.repo = text.clone(),
             "entry" => { s.entry_query = text.clone(); s.entry_at = .Some(s.now) },
+            "limit" => { s.limit = text.clone(); s.list.active = 0 },
             "server" => s.server_url = text.clone(),
             "code" => s.server_code = text.clone(),
             _ => (),
@@ -379,6 +382,7 @@ pub fn State.on(mut s: State, msg: Msg) {
             .Sources => { let rows = nako.ui.narrow(s.choices(), s.narrow, false); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
             .Entries => if s.entry_at is .Some(_) { s.entry_at = .Some(0) },
             .Bulk => { let rows = s.bulk_choices(); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
+            .Unread => { let rows = s.unread_choices(); if s.list.active < rows.len() { let picked = rows[s.list.active].msg.clone(); s.on(picked) } },
             .Delete => (),
             .Nothing => if s.tab is .Browse && s.reading.is_none() {
                 let typed = s.query.trim().clone()
@@ -456,6 +460,7 @@ pub fn State.on(mut s: State, msg: Msg) {
         .AskDelete(folders) => { s.over = .Delete; s.sheet_pull = .None; s.doomed = folders.clone() },
         .Delete => { s.over = .Nothing; s.sheet_pull = .None; let doomed = std.mem.replace(mut s.doomed, []); s.delete(doomed) },
         .AskBulk => { s.over = .Bulk; s.list.seeks = true },
+        .AskUnread => { s.over = .Unread; s.sheet_pull = .None; s.limit = ""; s.list.seeks = true; if !s.is_touch { s.wants = "How many" } },
         .Downloads => { s.is_downloads = true; s.scroll.set("downloads", nako.ui.Offset {}) },
         .Pause(on) => { s.downloads.is_paused = on; s.saving = .None; s.is_list_changed = true },
         .Retry(book) => { for d in mut s.downloads.list { if d.is_of(book.source, book.id) { d.failed = false } }; s.downloads.is_paused = false; s.is_list_changed = true },

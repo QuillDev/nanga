@@ -36,16 +36,43 @@ fn State.bulk_choices(s: State) -> Vec<nako.ui.Choice<Msg>> {
     let out: Vec<nako.ui.Choice<Msg>> = []
     let .Some(r) = s.reading else { return out }
     let was = s.progress()
-    let last: u64 = 0
-    for (label, bulk) in [("Next chapter", nanga.core.Bulk.Next(1)), ("Next 5 chapters", .Next(5)), ("Next 10 chapters", .Next(10)), ("Unread chapters", .Unread), ("All chapters", .All)] {
+    for (label, bulk) in [("Next chapter", nanga.core.Bulk.Next(1)), ("Unread chapters", .Unread), ("All chapters", .All)] {
         let picks = nanga.core.to_download(r.about, s.downloads, r.source.id, r.book.id, was, bulk)
-        if picks.len() <= last { continue }
-        last = picks.len()
-        out.push(nako.ui.Choice<Msg> { label: label.clone(), msg: Msg.Save(picks) })
+        if !picks.is_empty() { out.push(nako.ui.Choice<Msg> { label: label.clone(), msg: if bulk is .Unread { .AskUnread } else { .Save(picks) } }) }
     }
     let have = [d.folder.clone() for d in s.downloads.of_book(r.source.id, r.book.id)]
     if !have.is_empty() { out.push(nako.ui.Choice<Msg> { label: "Delete downloads", msg: Msg.AskDelete(have) }) }
     out
+}
+
+/// Every unread chapter, or only so many from where the reader is. A typed number is the only choice then.
+fn State.unread_choices(s: State) -> Vec<nako.ui.Choice<Msg>> {
+    let out: Vec<nako.ui.Choice<Msg>> = []
+    let .Some(r) = s.reading else { return out }
+    let was = s.progress()
+    let typed = s.limit.trim().clone()
+    let ahead = nanga.core.to_download(r.about, s.downloads, r.source.id, r.book.id, was, .Next(r.about.chapters.len()))
+    if !typed.is_empty() {
+        let n = std.num.min(std.num.parse_u64(typed) ?? 0, ahead.len())
+        if n > 0 { out.push(nako.ui.Choice<Msg> { label: if n == 1 { "Next chapter" } else { "Next $n chapters" }, msg: Msg.Save(ahead.slice(0, n)) }) }
+        return out
+    }
+    let all = nanga.core.to_download(r.about, s.downloads, r.source.id, r.book.id, was, .Unread)
+    if !all.is_empty() { out.push(nako.ui.Choice<Msg> { label: "All ${all.len()}", msg: Msg.Save(all) }) }
+    for n in [5u64, 10, 25, 50] { if n < ahead.len() { out.push(nako.ui.Choice<Msg> { label: "Next $n", msg: Msg.Save(ahead.slice(0, n)) }) } }
+    out
+}
+
+fn State.unread_over(mut s: State) {
+    let rows = s.unread_choices()
+    let row_h: f32 = if s.is_narrow() { 48.0 } else { 40.0 }
+    let tall = s.field_h()
+    // Room for every choice, so it keeps its size while a number is typed.
+    let list_h = std.f32.max(row_h, std.f32.min(row_h * 5.0 + 8.0, s.window.h * 0.8 - s.keyboard - 64.0 - tall))
+    let body = s.dialog("Download unread", tall + 8.0 + list_h)
+    s.scroll.areas = []
+    s.paper.text_field(nako.ui.spot(body.x, body.y, body.w, tall), nako.ui.TextField { key: "limit", label: "How many", text: s.limit.clone(), hint: "How many" })
+    s.paper.list(nako.ui.spot(body.x - 14.0, body.y + tall + 8.0, body.w + 28.0, list_h), "unread", rows, nako.ui.ListLook { row_h }, mut s.list, mut s.scroll)
 }
 
 fn State.bulk_over(mut s: State) {

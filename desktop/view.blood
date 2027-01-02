@@ -482,6 +482,7 @@ pub fn State.compose(mut s: State) {
             s.answers(body, tall * 2.0 + 24.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
         }
         if s.over is .Bulk { s.bulk_over() }
+        if s.over is .Unread { s.unread_over() }
         if s.over is .Delete { s.delete_over() }
         if s.over is .Repo {
             let tall = s.field_h()
@@ -552,13 +553,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         s.paper.show_pulled(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }, { y => Msg.PullSheet(y) }, { x, y, dx, dy => .Some(Msg.Scroll { x, y, dx, dy }) })
-        if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries && s.over != .Bulk && s.over != .Delete {
+        if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries && s.over != .Bulk && s.over != .Unread && s.over != .Delete {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
         }
         if !s.toast.is_empty() { v.stack("notice", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => s.notice.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) } }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
-        if s.over is .Repo | .Server | .Entries | .Bulk { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
+        if s.over is .Repo | .Server | .Entries | .Bulk | .Unread { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }
     v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Scroll { x: e.rect.x + e.x, y: e.rect.y + e.y, dx, dy }) } else { .Pass } }
 }
