@@ -2,7 +2,7 @@
 namespace nanga.desktop
 
 priv const GAP: f32 = 18.0
-priv const ROUND: f32 = 14.0
+const ROUND: f32 = 14.0
 priv const ENTRY_H: f32 = 80.0
 /// How tall the reader's top bar is.
 const READER_BAR: f32 = 56.0
@@ -12,8 +12,8 @@ priv const TAB_ICONS: [str; 3] = [
     "m21 21-4.34-4.34M19 11a8 8 0 1 1-16 0a8 8 0 0 1 16 0",
     "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0"
 ]
-priv const BACK: str = "m15 18-6-6 6-6"
-priv const GREY: nako.ui.Type = nako.ui.Type { size: 14.0, ink: nako.ui.GREY }
+const BACK: str = "m15 18-6-6 6-6"
+const GREY: nako.ui.Type = nako.ui.Type { size: 14.0, ink: nako.ui.GREY }
 
 pub fn State.choices(s: State) -> Vec<nako.ui.Choice<Msg>> {
     let all: Vec<nako.ui.Choice<Msg>> = [nako.ui.Choice<Msg> { label: "All", msg: Msg.Pick(""), is_current: s.browse.source.is_empty() }]
@@ -70,7 +70,7 @@ priv fn State.shelf(mut s: State, room: nako.ui.Spot, key: str, books: Vec<nanga
     all_h - moved.y < room.h * 2.0
 }
 
-priv fn State.empty(mut s: State, room: nako.ui.Spot, text: str) { s.paper.open(room); s.paper.write(nako.ui.spot(room.x + s.pad, room.y + 8.0, room.w - s.pad * 2.0, 24.0), text, GREY) }
+fn State.empty(mut s: State, room: nako.ui.Spot, text: str) { s.paper.open(room); s.paper.write(nako.ui.spot(room.x + s.pad, room.y + 8.0, room.w - s.pad * 2.0, 24.0), text, GREY) }
 
 /// What every source has, a row for each.
 priv fn State.found_everywhere(mut s: State, rest: nako.ui.Spot) {
@@ -122,6 +122,7 @@ priv fn State.heading(mut s: State, room: nako.ui.Spot, text: str) { s.paper.ope
 
 priv fn State.library_page(mut s: State, room: nako.ui.Spot) {
     s.heading(room, "Library")
+    if !s.downloads.list.is_empty() { s.paper.button(nako.ui.spot(room.x + room.w - s.pad - 112.0, 16.0, 112.0, 36.0), nako.ui.Button { label: "Downloads" }, .Downloads) }
     let rest = nako.ui.spot(room.x, 72.0, room.w, room.h - 72.0)
     let books = s.saved.library.clone()
     if books.is_empty() { s.empty(rest, "Books you add show up here") } else { let _ = s.shelf(rest, "library", books, false) }
@@ -141,18 +142,23 @@ priv fn State.line(mut s: State, at: nako.ui.Spot, name: str, note: str, button:
     s.paper.block(nako.ui.spot(at.x, at.y + at.h - 1.0, at.w, 1.0), nako.ui.LINE, 0.0)
 }
 
+/// A cover in a list row.
+fn State.cover_small(mut s: State, art: nako.ui.Spot, link: nanga.core.Link) {
+    if !link.url.is_empty() { s.needs.push(Need { link: link.clone(), is_cover: true }) }
+    let p = s.pictures.lookup(link.url) ?? Picture {}
+    if !p.id.is_none() {
+        let shown = nako.ui.image_shown(p.since, s.now)
+        if shown < 1.0 { s.is_fading = true }
+        s.paper.image(art, nako.ui.Image { id: p.id, w: p.w, h: p.h }, 8.0, shown)
+    } else if link.url.is_empty() || p.failed { s.paper.block(art, nako.ui.LINE, 8.0) } else { s.paper.bar(art) }
+}
+
 /// An AniList entry to pick, or to unpick when it is the one already picked.
 priv fn State.entry_line(mut s: State, at: nako.ui.Spot, list: nako.ui.Spot, e: nanga.core.Entry, is_now: bool) {
     if !at.meets(list) { return }
     if is_now { s.paper.block(nako.ui.spot(at.x, at.y + 1.0, at.w, at.h - 2.0), nako.ui.FILL, ROUND) }
     let art = nako.ui.spot(at.x + 8.0, at.y + 7.0, 44.0, 66.0)
-    if !e.cover.is_empty() { s.needs.push(Need { link: nanga.core.Link { url: e.cover.clone() }, is_cover: true }) }
-    let p = s.pictures.lookup(e.cover) ?? Picture {}
-    if !p.id.is_none() {
-        let shown = nako.ui.image_shown(p.since, s.now)
-        if shown < 1.0 { s.is_fading = true }
-        s.paper.image(art, nako.ui.Image { id: p.id, w: p.w, h: p.h }, 8.0, shown)
-    } else if e.cover.is_empty() || p.failed { s.paper.block(art, nako.ui.LINE, 8.0) } else { s.paper.bar(art) }
+    s.cover_small(art, nanga.core.Link { url: e.cover.clone() })
     let w = at.w - 66.0 - 44.0
     s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 18.0, w, 22.0), s.paper.short(e.title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
     s.paper.write(nako.ui.spot(at.x + 66.0, at.y + 41.0, w, 20.0), if e.chapters > 0 { "${e.chapters} chapters" } else if e.also.is_empty() { "Picked before" } else { "Ongoing" }, GREY)
@@ -254,6 +260,8 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
     s.paper.open(room)
     let y = 16.0 - moved.y
     s.paper.icon_button(nako.ui.spot(room.x + s.pad - 8.0, y, 36.0, 36.0), nako.ui.IconButton { label: "Back", icon: BACK.clone(), size: 20.0 }, .Back)
+    let can_save = !s.is_fixed && !r.waits && !r.failed && count > 0
+    if can_save { s.bulk_button(nako.ui.spot(room.x + room.w - s.pad - 28.0, y, 36.0, 36.0)) }
     y += 44.0
     s.cover(nako.ui.spot(room.x + s.pad, y, art_w, art_w * 1.5), room, r.book.cover)
     let down = y
@@ -292,42 +300,37 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
         if !at.meets(room) { continue }
         let c = r.about.chapters[i].clone()
         let (done, note) = if was is .Some(p) { (p.done.contains(c.id), if p.chapter == c.id && !p.done.contains(c.id) { "Page ${p.page + 1}" } else { "" }) } else { (false, "") }
-        s.paper.write(nako.ui.spot(at.x + 12.0, at.y, at.w - 130.0, at.h), s.paper.short(c.title, 14.0, nako.ui.MEDIUM, at.w - 130.0), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, ink: if done || c.gone { nako.ui.PALE } else { nako.ui.INK } })
-        s.paper.write(nako.ui.spot(at.x + at.w - 112.0, at.y, 100.0, at.h), if c.gone { "Unavailable" } else { note }, nako.ui.Type { align: .Right, ..GREY })
+        let d: Option<nanga.core.Download> = if can_save { s.downloads.find(r.source.id, r.book.id, c.id) } else { .None }
+        if d is .Some(own) { let said = s.download_note(own); if !said.is_empty() { note = said } }
+        let side: f32 = if can_save { 32.0 } else { 0.0 }
+        s.paper.write(nako.ui.spot(at.x + 12.0, at.y, at.w - 130.0 - side, at.h), s.paper.short(c.title, 14.0, nako.ui.MEDIUM, at.w - 130.0 - side), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM, ink: if done || c.gone { nako.ui.PALE } else { nako.ui.INK } })
+        s.paper.write(nako.ui.spot(at.x + at.w - 112.0 - side, at.y, 100.0, at.h), if c.gone { "Unavailable" } else { note }, nako.ui.Type { align: .Right, ..GREY })
         if !c.gone { s.paper.press(at, c.title, at.h / 2.0, false, .Some(nako.ui.INK), .Read(i)) }
+        if can_save && !c.gone { s.download_button(nako.ui.spot(at.x + at.w - 40.0, at.y + 4.0, 36.0, 36.0), i, c, d) }
     }
 }
 
 priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     let full = s.window
     let foot: f32 = if s.has_foot() { 60.0 } else { 0.0 }
-    let is_strip = open.strip == .Some(true)
+    let is_strip = open.is_strip()
     // The controls float over the pages, so hiding them moves nothing.
     let room = nako.ui.spot(0.0, 0.0, full.w, if is_strip { full.h + s.under } else { full.h })
     let top = if open.is_bare { 0.0 } else { READER_BAR }
     let free = nako.ui.spot(0.0, top, full.w, room.h - top)
     s.paper.open(room)
     let controls = if open.is_bare { "Show controls" } else { "Hide controls" }
-    if open.waits { s.paper.spinner(room) } else if open.failed || open.links.is_empty() { s.empty(free, "Can't load this chapter") } else if is_strip {
+    let now = open.now()
+    if now.waits { s.paper.spinner(room) } else if now.links.is_empty() { s.empty(free, "Can't load this chapter") } else if is_strip {
         s.paper.press(free, controls, 0.0, false, .None, .Controls)
-        let w = s.strip_width()
-        let y = room.y - open.into
-        let i = open.page
-        // One screen further than shows is made ready.
-        while i < open.links.len() && y < full.h * 2.0 {
-            let h = s.strip_height(open.links[i].url, w)
-            s.page(nako.ui.spot((full.w - w) / 2.0, y, w, h), room, open.links[i])
-            y += h
-            i += 1
-        }
-        if open.page > 0 { s.needs.push(Need { link: open.links[open.page - 1].clone(), is_cover: false }) }
-        if i == open.links.len() && nanga.core.next_readable(r.about.chapters, open.chapter) is .Some(next) { s.paper.button(nako.ui.spot((full.w - 160.0) / 2.0, y + 24.0, 160.0, 40.0), nako.ui.Button { label: "Next chapter", kind: .Main }, .Read(next)) }
+        s.strip(room, r, open)
     } else {
-        s.whole_page(room, open.links[open.page], s.drag)
-        if s.drag < 0.0 && open.page + 1 < open.links.len() { s.whole_page(room, open.links[open.page + 1], s.drag + full.w) }
-        if s.drag > 0.0 && open.page > 0 { s.whole_page(room, open.links[open.page - 1], s.drag - full.w) }
-        for i in open.page + 1..std.num.min(open.page + 3, open.links.len()) { s.needs.push(Need { link: open.links[i].clone(), is_cover: false }) }
-        if open.page > 0 { s.needs.push(Need { link: open.links[open.page - 1].clone(), is_cover: false }) }
+        s.whole_page(room, now.links[open.page], s.drag)
+        if s.drag < 0.0 && open.page + 1 < now.links.len() { s.whole_page(room, now.links[open.page + 1], s.drag + full.w) }
+        if s.drag > 0.0 && open.page > 0 { s.whole_page(room, now.links[open.page - 1], s.drag - full.w) }
+        for i in open.page + 1..std.num.min(open.page + 3, now.links.len()) { s.needs.push(Need { link: now.links[i].clone(), is_cover: false }) }
+        if open.page > 0 { s.needs.push(Need { link: now.links[open.page - 1].clone(), is_cover: false }) }
+        if open.page + 1 == now.links.len() && open.at + 1 < open.parts.len() { for link in open.parts[open.at + 1].links { s.needs.push(Need { link: link.clone(), is_cover: false }); break } }
         s.paper.press(nako.ui.spot(0.0, free.y, full.w / 3.0, free.h), "Previous page", 0.0, false, .None, .Turn(false))
         s.paper.press(nako.ui.spot(full.w / 3.0, free.y, full.w / 3.0, free.h), controls, 0.0, false, .None, .Controls)
         s.paper.press(nako.ui.spot(full.w * 2.0 / 3.0, free.y, full.w / 3.0, free.h), "Next page", 0.0, false, .None, .Turn(true))
@@ -339,10 +342,10 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     s.paper.icon_button(nako.ui.spot(12.0, 10.0, 36.0, 36.0), nako.ui.IconButton { label: "Back", icon: BACK.clone(), size: 20.0 }, .Back)
     let modes: [Msg; 2] = [.Strip(false), .Strip(true)]
     let layout = nako.ui.Segments { label: "Layout", words: ["Pages", "Scroll"], picked: if is_strip { 1 } else { 0 } }
-    let count = if open.links.is_empty() { "" } else { "${open.page + 1} / ${open.links.len()}" }
+    let count = if now.links.is_empty() { "" } else { "${open.page + 1} / ${now.links.len()}" }
     let w = std.f32.max(0.0, full.w - if foot > 0.0 { 156.0 } else { 340.0 })
     s.paper.write(nako.ui.spot(56.0 + w + 8.0, 10.0, 76.0, 36.0), count, nako.ui.Type { align: .Right, ..GREY })
-    let title = if s.is_narrow() { r.about.chapters[open.chapter].title.clone() } else { "${r.book.title} · ${r.about.chapters[open.chapter].title}" }
+    let title = if s.is_narrow() { r.about.chapters[now.chapter].title.clone() } else { "${r.book.title} · ${r.about.chapters[now.chapter].title}" }
     s.paper.write(nako.ui.spot(56.0, 10.0, w, 36.0), s.paper.short(title, 14.0, nako.ui.MEDIUM, w), nako.ui.Type { size: 14.0, face: nako.ui.MEDIUM })
     if foot > 0.0 {
         s.paper.open(nako.ui.spot(0.0, full.h - foot, full.w, foot + s.under))
@@ -350,21 +353,61 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     }
     s.paper.segments(if foot > 0.0 { nako.ui.spot((full.w - 200.0) / 2.0, full.h - 50.0, 200.0, 40.0) } else { nako.ui.spot(full.w - 172.0, 10.0, 160.0, 36.0) }, layout, modes)
 }
+/// The pages from the one at the top of the window on, and the places held for chapters still to come.
+priv fn State.strip(mut s: State, room: nako.ui.Spot, r: Reading, open: Reader) {
+    let w = s.strip_width()
+    let x = (room.w - w) / 2.0
+    let tall = s.window.h
+    let rows = s.rows(open)
+    let here = row_at(rows, open.at, open.page)
+    let (first, last) = (open.parts[0].clone(), open.parts[open.parts.len() - 1].clone())
+    let y = 0.0 - open.into
+    if y > 0.0 && first.links.is_empty() { s.to_come(nako.ui.spot(x, y - s.lead_height(), w, s.lead_height()), first) }
+    // One screen further than shows is made ready.
+    let i = here
+    while i < rows.len() && y < tall * 2.0 {
+        let part = open.parts[rows[i].part].clone()
+        let head = if rows[i].page == 0 { HEAD } else { 0.0f32 }
+        if head > 0.0 { s.chapter_title(nako.ui.spot(x, y, w, HEAD), r.about.chapters[part.chapter].title) }
+        s.page(nako.ui.spot(x, y + head, w, rows[i].h - head), room, part.links[rows[i].page], true)
+        y += rows[i].h
+        i += 1
+    }
+    if i == rows.len() && last.links.is_empty() && y < tall {
+        s.chapter_title(nako.ui.spot(x, y, w, HEAD), r.about.chapters[last.chapter].title)
+        s.to_come(nako.ui.spot(x, y + HEAD, w, s.tail_height() - HEAD), last)
+    }
+    // And one above, for going back up.
+    let (k, over) = (here, open.into)
+    while k > 0 && over < tall {
+        k -= 1
+        over += rows[k].h
+        s.needs.push(Need { link: open.parts[rows[k].part].links[rows[k].page].clone(), is_cover: false })
+    }
+}
+priv fn State.chapter_title(mut s: State, at: nako.ui.Spot, title: str) { s.paper.write(nako.ui.spot(at.x + s.pad, at.y, at.w - s.pad * 2.0, at.h), s.paper.short(title, 16.0, nako.ui.SEMIBOLD, at.w - s.pad * 2.0), nako.ui.Type { size: 16.0, face: nako.ui.SEMIBOLD, align: .Center }) }
+/// A chapter that isn't here yet.
+priv fn State.to_come(mut s: State, at: nako.ui.Spot, part: Part) {
+    if !part.failed { s.paper.bar(at); return }
+    let y = at.y + at.h / 2.0 - 40.0
+    s.paper.write(nako.ui.spot(at.x, y, at.w, 24.0), "Can't load this chapter", nako.ui.Type { align: .Center, ..GREY })
+    s.paper.button(nako.ui.spot(at.x + at.w / 2.0 - 55.0, y + 36.0, 110.0, 40.0), nako.ui.Button { label: "Try again" }, .Again(part.chapter))
+}
 /// A page fitted in the window, `dx` to the side of its place.
 priv fn State.whole_page(mut s: State, room: nako.ui.Spot, link: nanga.core.Link, dx: f32) {
     let p = s.pictures.lookup(link.url) ?? Picture {}
     let at = room
     if p.w > 0.0 { let k = std.f32.min(room.w / p.w, room.h / p.h); at = room.middle(p.w * k, p.h * k) }
     at.x += dx
-    s.page(at, room, link)
+    s.page(at, room, link, false)
 }
-priv fn State.page(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, link: nanga.core.Link) {
+priv fn State.page(mut s: State, at: nako.ui.Spot, room: nako.ui.Spot, link: nanga.core.Link, is_strip: bool) {
     s.needs.push(Need { link: link.clone(), is_cover: false })
     let p = s.pictures.lookup(link.url) ?? Picture {}
     if !at.meets(room) { return }
     if !p.id.is_none() { s.art(at, room, p, 0.0) }
     else if p.failed { s.paper.write(nako.ui.spot(at.x, std.f32.max(at.y, room.y) + 40.0, at.w, 24.0), "Can't load this page", nako.ui.Type { align: .Center, ..GREY }) }
-    else { s.paper.spinner(at.cut(room)) }
+    else if is_strip { s.paper.bar(nako.ui.spot(at.x, at.y, at.w, std.f32.max(0.0, at.h - 8.0))) } else { s.paper.spinner(at.cut(room)) }
 }
 
 pub fn State.compose(mut s: State) {
@@ -378,12 +421,13 @@ pub fn State.compose(mut s: State) {
     s.pad = if narrow { 16.0 } else { 24.0 }
     let has_foot = s.has_foot()
     s.paper = nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_still: s.over != .Nothing, is_touch: s.is_touch }
+    if s.reader is .Some(_) { s.extend() }
     if s.is_new() { s.welcome_page(full) } else if s.reader is .Some(open) && s.reading is .Some(r) { s.reader_page(r.clone(), open.clone()) } else {
         let side_w = if has_foot { 0.0f32 } else { s.side.width(full.w) }
         let room = nako.ui.spot(side_w, 0.0, full.w - side_w, full.h - if has_foot { 60.0f32 } else { 0.0f32 })
         let from = nako.ui.Spot {}
         if s.reading is .Some(r) { s.book_page(room, r.clone()) } else { match s.tab {
-            .Library => s.library_page(room), .Browse => from = s.browse_page(room), .Extensions => s.extensions_page(room),
+            .Library => if s.is_downloads { s.downloads_page(room) } else { s.library_page(room) }, .Browse => from = s.browse_page(room), .Extensions => s.extensions_page(room),
         } }
         if has_foot {
             let strip = nako.ui.spot(0.0, room.h, full.w, 60.0 + s.under)
@@ -437,6 +481,8 @@ pub fn State.compose(mut s: State) {
             s.paper.text_field(nako.ui.spot(body.x, body.y + tall + 10.0, body.w, tall), nako.ui.TextField { key: "code", label: "Sync code", text: s.server_code.clone(), hint: "Sync code" })
             s.answers(body, tall * 2.0 + 24.0, [(nako.ui.Button { label: "Cancel" }, Msg.Back), (nako.ui.Button { label: "Connect", kind: .Main }, Msg.AddServer)])
         }
+        if s.over is .Bulk { s.bulk_over() }
+        if s.over is .Delete { s.delete_over() }
         if s.over is .Repo {
             let tall = s.field_h()
             let body = s.dialog("Add repository", tall + 14.0 + s.answer_h())
@@ -454,14 +500,14 @@ pub fn State.compose(mut s: State) {
 }
 
 priv fn State.blank(s: State) -> nako.ui.Paper<Msg> { nako.ui.Paper<Msg> { text: s.text.clone(), theme: nako.ui.Theme.dark(), draft: s.draft.clone(), pointer_x: s.pointer_x, pointer_y: s.pointer_y, is_touch: s.is_touch } }
-priv fn State.field_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
-priv fn State.answer_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
+fn State.field_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
+fn State.answer_h(s: State) -> f32 { if s.is_narrow() { 48.0 } else { 38.0 } }
 
 /// Opens a dialog and returns the room for its content.
-priv fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot { s.paper.phone_modal(s.window, s.keyboard, nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, s.sheet_pull, .Back, s.under) }
+fn State.dialog(mut s: State, title: str, body_h: f32) -> nako.ui.Spot { s.paper.phone_modal(s.window, s.keyboard, nako.ui.Modal { title: title.clone(), body_h, width: 460.0 }, s.sheet_pull, .Back, s.under) }
 
 /// A dialog's buttons, `y` down its body.
-priv fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) { s.paper.phone_answers(body, body.y + y, s.answer_h(), all) }
+fn State.answers(mut s: State, body: nako.ui.Spot, y: f32, all: [(nako.ui.Button, Msg)]) { s.paper.phone_answers(body, body.y + y, s.answer_h(), all) }
 
 /// The sources to pick from, under the button at `from` or in a phone's sheet.
 priv fn State.sources_over(mut s: State, full: nako.ui.Spot, from: nako.ui.Spot) {
@@ -506,13 +552,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         s.paper.show_pulled(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }, { y => Msg.PullSheet(y) }, { x, y, dx, dy => .Some(Msg.Scroll { x, y, dx, dy }) })
-        if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries {
+        if s.paper.sheet_top().is_none() && s.over != .Repo && s.over != .Server && s.over != .Entries && s.over != .Bulk && s.over != .Delete {
             let ink = nako.ui.Theme.dark().rgb(nako.ui.INK)
             for b in s.bars.items { s.bars.draw(mut v, b, nako.ui.BarLook { ink: .Some(ui.Color.from_rgb(ink, 0.35)), hover: .Some(ui.Color.from_rgb(ink, 0.5)) }, { op => Msg.Bar(op) }) }
         }
         if !s.toast.is_empty() { v.stack("notice", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => s.notice.show(mut v, { (key: str, text: str) -> Msg => Msg.Typed { key: key.clone(), text: text.clone() } }) } }
         // A modal blocks the shortcuts behind it, so its Enter goes in front.
-        if s.over is .Repo | .Server | .Entries { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
+        if s.over is .Repo | .Server | .Entries | .Bulk { v.stack("enter", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => v.key(.Enter, ui.Mods {}, .Enter) } }
     }
     v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Scroll { x: e.rect.x + e.x, y: e.rect.y + e.y, dx, dy }) } else { .Pass } }
 }

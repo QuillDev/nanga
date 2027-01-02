@@ -1,0 +1,105 @@
+/// Chapters kept on this device, and the ones on their way.
+namespace nanga.core
+
+/// `folder` is unique, so deleting one never touches a later download of the same chapter. `place` counts from the book's oldest chapter.
+@derive(std.Json)
+pub struct Download { pub folder: str, pub book: Book, pub chapter: Chapter, pub place: u64 = 0, pub pages: u64 = 0, pub bytes: u64 = 0, pub is_done: bool = false, pub failed: bool = false }
+
+/// The first one in `list` that isn't done is next. `drops` are folders still to delete.
+@derive(std.Json)
+pub struct Downloads { pub list: Vec<Download> = [], pub drops: Vec<str> = [], pub is_paused: bool = false }
+
+pub fn Download.is_of(d: Download, source: str, book: str) -> bool { d.book.source == source && d.book.id == book }
+pub fn Download.waits(d: Download) -> bool { !d.is_done && !d.failed }
+
+pub fn Downloads.find(all: Downloads, source: str, book: str, chapter: str) -> Option<Download> {
+    for d in all.list { if d.chapter.id == chapter && d.is_of(source, book) { return .Some(d.clone()) } }
+    .None
+}
+pub fn Downloads.of_book(all: Downloads, source: str, book: str) -> Vec<Download> { [d.clone() for d in all.list if d.is_of(source, book)] }
+
+/// Adds the chapters of `about` at `picks`, oldest first. One that failed goes again. `seed` makes the folders' names differ from any before.
+pub fn Downloads.add(mut all: Downloads, book: Book, about: About, picks: [u64], seed: u64) {
+    for i in picks {
+        let c = about.chapters[i].clone()
+        if c.gone { continue }
+        let known = false
+        for d in mut all.list { if d.chapter.id == c.id && d.is_of(book.source, book.id) { known = true; d.failed = false } }
+        if known { continue }
+        let name = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("$seed\n${book.source}\n${book.id}\n${c.id}")))
+        all.list.push(Download { folder: name[..32].clone(), book: book.clone(), chapter: c, place: about.chapters.len() - i })
+    }
+}
+
+/// Takes these out of the list. Their files go once the disk gets to them.
+pub fn Downloads.drop_all(mut all: Downloads, folders: Vec<str>) {
+    for d in all.list { if folders.contains(d.folder) { all.drops.push(d.folder.clone()) } }
+    all.list.retain { d => !folders.contains(d.folder) }
+}
+
+/// Which chapters to get at once.
+@derive(Copy, Eq)
+pub enum Bulk { Next(u64), Unread, All }
+
+/// The chapters of `about` still to download, oldest first. `.Next` counts unread ones from where the reader is.
+pub fn to_download(about: About, all: Downloads, source: str, book: str, was: Option<Progress>, bulk: Bulk) -> Vec<u64> {
+    let have: Set<str> = Set.new()
+    for d in all.list { if !d.failed && d.is_of(source, book) { let _ = have.insert(d.chapter.id.clone()) } }
+    let done: Set<str> = Set.new()
+    let from = about.chapters.len()
+    if was is .Some(p) {
+        for id in p.done { let _ = done.insert(id.clone()) }
+        if bulk is .Next(_) { for i in 0..about.chapters.len() { if about.chapters[i].id == p.chapter { from = i + 1 } } }
+    }
+    let most = if bulk is .Next(n) { n } else { from }
+    let out: Vec<u64> = []
+    for back in 1..=from {
+        let c = about.chapters[from - back]
+        if out.len() == most { break }
+        if c.gone || have.contains(c.id) || (bulk != .All && done.contains(c.id)) { continue }
+        out.push(from - back)
+    }
+    out
+}
+
+/// What is known of a book with its source out of reach: the chapters that are here.
+pub fn offline_about(all: Downloads, source: str, book: str) -> Option<About> {
+    let here = [d.clone() for d in all.list if d.is_done && d.is_of(source, book)]
+    if here.is_empty() { return .None }
+    here.sort_by { a, b => b.place.cmp(a.place) }
+    .Some(About { chapters: [Chapter { gone: false, ..d.chapter.clone() } for d in here] })
+}
+
+priv const SAVED: str = "saved:"
+
+/// The pages of a finished download, as links only this app can open.
+pub fn saved_pages(d: Download) -> Vec<Link> { [Link { url: "$SAVED${d.folder}/$n" } for n in 0..d.pages] }
+
+/// Where in the downloads folder a saved page is. None for any other link, so a source can't name a file.
+pub fn saved_path(url: str) -> Option<str> {
+    if !url.starts_with(SAVED) { return .None }
+    let rest = url[SAVED.len()..].clone()
+    let parts = rest.split("/")
+    if parts.len() != 2 || parts[0].len() != 32 || parts[1].is_empty() { return .None }
+    for c in std.bytes.of_str(parts[0]) { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None } }
+    for c in std.bytes.of_str(parts[1]) { if c < '0' || c > '9' { return .None } }
+    .Some("${parts[0]}/${parts[1]}")
+}
+
+pub fn size_text(bytes: u64) -> str {
+    let mb = (bytes + 524_288) / 1_048_576
+    if mb < 1024 { return "${std.num.max(mb, 1)} MB" }
+    let tenths = mb * 10 / 1024
+    "${tenths / 10}.${tenths % 10} GB"
+}
+
+/// The kind of picture these bytes are. Anything else must not be served from this address.
+pub fn picture_kind(b: [u8]) -> Option<str> {
+    if b.len() < 12 { return .None }
+    if b[0] == 0xff && b[1] == 0xd8 { return .Some("image/jpeg") }
+    if b[0..4] == b"\x89PNG" { return .Some("image/png") }
+    if b[0..4] == b"GIF8" { return .Some("image/gif") }
+    if b[0..4] == b"RIFF" && b[8..12] == b"WEBP" { return .Some("image/webp") }
+    if b[4..12] == b"ftypavif" { return .Some("image/avif") }
+    .None
+}

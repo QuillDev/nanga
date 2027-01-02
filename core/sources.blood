@@ -35,6 +35,12 @@ pub fn next_readable(chapters: Vec<Chapter>, i: u64) -> Option<u64> {
     .None
 }
 
+/// The chapter before `i` that can be read.
+pub fn last_readable(chapters: Vec<Chapter>, i: u64) -> Option<u64> {
+    for at in i + 1..chapters.len() { if !chapters[at].gone { return .Some(at) } }
+    .None
+}
+
 /// Leaves out a gone chapter when the list has another copy of it.
 pub fn without_copies(chapters: Vec<Chapter>) -> Vec<Chapter> {
     let have: std.Set<str> = std.Set.new()
@@ -75,6 +81,6 @@ pub fn language(code: str) -> str {
 @derive(std.Json)
 pub struct Question { pub kind: str, pub turn: u64, pub source: str, pub query: str = "", pub page: u64 = 1, pub book: str = "", pub chapter: Chapter = Chapter { id: "", title: "" } }
 
-/// The answer, with only the part that was asked for. Without it the source couldn't be read.
+/// The answer, with only the part that was asked for. Without it the source couldn't be read. `chapter` is the one whose pages these are.
 @derive(std.Json)
-pub struct Reply { pub kind: str, pub turn: u64, pub source: str, pub books: Option<Shelf> = .None, pub about: Option<About> = .None, pub pages: Option<Vec<Link>> = .None }
+pub struct Reply { pub kind: str, pub turn: u64, pub source: str, pub chapter: str = "", pub books: Option<Shelf> = .None, pub about: Option<About> = .None, pub pages: Option<Vec<Link>> = .None }

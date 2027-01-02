@@ -29,7 +29,7 @@ priv fn asked(all: Shared, body: [u8]) -> http.Response needs { nanga.desktop.We
         "pages" => nanga.desktop.Ask.Pages { turn: q.turn, source, chapter: q.chapter.clone() }
         _ => return http.Response.status(400)
     }
-    let reply = nanga.core.Reply { kind: q.kind.clone(), turn: q.turn, source: q.source.clone() }
+    let reply = nanga.core.Reply { kind: q.kind.clone(), turn: q.turn, source: q.source.clone(), chapter: q.chapter.id.clone() }
     match nanga.desktop.answer_one("/proc/self/exe", ask) {
         .Books { got, .. } => if got is .Some(g) {
             let shelf = g.clone()
@@ -46,7 +46,7 @@ priv fn asked(all: Shared, body: [u8]) -> http.Response needs { nanga.desktop.We
 priv fn pictured(all: Shared, token: str) -> http.Response needs { nanga.desktop.Web } {
     let link = opened(all.key, token) ?? return http.Response.status(404)
     let bytes = nanga.desktop.fetch(link) ?? return http.Response.status(502)
-    let kind = picture_kind(bytes) ?? return http.Response.status(502)
+    let kind = nanga.core.picture_kind(bytes) ?? return http.Response.status(502)
     http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "public, max-age=604800, immutable")
 }
 

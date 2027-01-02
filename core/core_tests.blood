@@ -137,3 +137,72 @@ test "syncing never shares the AniList sign-in, and keeps what this device alrea
     take_shared(mut own, Shared { tracked: [Tracked { source: "dex", book: "a", media: 6, at: 30 }] })
     assert own.tracked[0].media == 6 && own.tracked[0].sent == 0
 }
+
+test "a strip goes on into the chapters around it and stops at both ends" {
+    let rows: [f32; 3] = [1000.0, 500.0, 2000.0]
+    assert strip_move(rows, 0, 900.0, 200.0, 0.0, 0.0, 800.0) == (1, 100.0)
+    assert strip_move(rows, 1, 100.0, -200.0, 0.0, 0.0, 800.0) == (0, 900.0)
+    assert strip_move(rows, 2, 1000.0, 900.0, 0.0, 100.0, 800.0) == (2, 1300.0)
+    assert strip_move(rows, 0, 100.0, -500.0, 300.0, 0.0, 800.0) == (0, -300.0) && strip_move(rows, 0, 100.0, -500.0, -40.0, 0.0, 800.0) == (0, 40.0)
+}
+
+test "a strip shorter than the window stays put going down" {
+    let rows: [f32; 1] = [300.0]
+    assert strip_move(rows, 0, 40.0, 200.0, -40.0, 140.0, 800.0) == (0, 40.0)
+}
+
+test "a page that turns out taller keeps what was on screen where it was" {
+    assert strip_resized(100.0, 600.0, 2000.0, false) == 100.0
+    assert strip_resized(100.0, 600.0, 2000.0, true) == 1500.0
+    assert strip_resized(500.0, 600.0, 200.0, false) == 100.0
+    assert strip_resized(-50.0, 600.0, 2000.0, true) == -50.0
+}
+
+priv fn book_of(ids: Vec<str>) -> (Book, About) { (Book { source: "dex", id: "a", title: "A", cover: Link { url: "" } }, About { chapters: [Chapter { id: id.clone(), title: id.clone() } for id in ids] }) }
+
+test "the next chapters to download start where the reader is and skip what is read or here" {
+    let (book, about) = book_of(["c6", "c5", "c4", "c3", "c2", "c1"])
+    about.chapters[1].gone = true
+    let all = Downloads {}
+    let was = read_book("c2", ["c2"], 2, 10)
+    assert to_download(about, all, "dex", "a", .Some(was.clone()), .Next(2)) == [3, 2]
+    all.add(book, about, [3], 1)
+    assert to_download(about, all, "dex", "a", .Some(was.clone()), .Next(2)) == [2, 0]
+    assert to_download(about, all, "dex", "a", .Some(was.clone()), .Unread) == [5, 2, 0] && to_download(about, all, "dex", "a", .Some(was.clone()), .All) == [5, 4, 2, 0]
+    assert to_download(about, all, "dex", "a", .None, .Next(1)) == [5]
+}
+
+test "a failed download goes again in place, and a deleted one comes back in a new folder" {
+    let (book, about) = book_of(["c2", "c1"])
+    let all = Downloads {}
+    all.add(book, about, [1, 0], 1)
+    let first = all.list[0].folder.clone()
+    all.list[0].failed = true
+    all.add(book, about, [1], 2)
+    assert all.list.len() == 2 && all.list[0].folder == first && all.list[0].waits()
+    all.drop_all([first.clone()])
+    assert all.list.len() == 1 && all.drops == [first.clone()]
+    all.add(book, about, [1], 3)
+    assert all.list[1].chapter.id == "c1" && all.list[1].folder != first
+}
+
+test "without its source, a book lists the chapters that are here, newest first" {
+    let (book, about) = book_of(["c3", "c2", "c1"])
+    let all = Downloads {}
+    all.add(book, about, [2, 1, 0], 1)
+    assert offline_about(all, "dex", "a").is_none()
+    all.list[0].is_done = true
+    all.list[2].is_done = true
+    assert offline_about(all, "dex", "a") is .Some(got) && [c.id.clone() for c in got.chapters] == ["c3", "c1"]
+    assert offline_about(all, "dex", "b").is_none()
+}
+
+test "only a saved page's own link names a file" {
+    let (book, about) = book_of(["c1"])
+    let all = Downloads {}
+    all.add(book, about, [0], 1)
+    let d = Download { pages: 2, ..all.list[0].clone() }
+    let pages = saved_pages(d)
+    assert pages.len() == 2 && saved_path(pages[1].url) == .Some("${d.folder}/1")
+    assert saved_path("saved:../library.json").is_none() && saved_path("saved:${d.folder}/../x").is_none() && saved_path("saved:${d.folder}/").is_none() && saved_path("https://a.example/1").is_none()
+}

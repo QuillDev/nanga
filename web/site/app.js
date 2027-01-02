@@ -43,8 +43,8 @@ async function ask(question) {
     if (!got.ok) throw Error(`ask: ${got.status}`)
     reply = await got.text()
   } catch {
-    const { kind, turn, source } = JSON.parse(question)
-    reply = JSON.stringify({ kind, turn, source, books: null, about: null, pages: null })
+    const { kind, turn, source, chapter } = JSON.parse(question)
+    reply = JSON.stringify({ kind, turn, source, chapter: chapter?.id ?? '', books: null, about: null, pages: null })
   }
   lend([encoder.encode(reply)], (at, n) => page.wasm.nanga_hear(id, at, n))
   page.wake()
