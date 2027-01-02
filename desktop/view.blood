@@ -4,6 +4,8 @@ namespace nanga.desktop
 priv const GAP: f32 = 18.0
 priv const ROUND: f32 = 14.0
 priv const ENTRY_H: f32 = 80.0
+/// How tall the reader's top bar is.
+const READER_BAR: f32 = 56.0
 priv const TICK: str = "M20 6 9 17l-5-5"
 priv const TAB_ICONS: [str; 3] = [
     "m16 6 4 14M12 6v14M8 8v12M4 4v16",
@@ -299,10 +301,15 @@ priv fn State.book_page(mut s: State, room: nako.ui.Spot, r: Reading) {
 priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
     let full = s.window
     let foot: f32 = if s.has_foot() { 60.0 } else { 0.0 }
-    let room = nako.ui.spot(0.0, 56.0, full.w, full.h - 56.0 - foot)
     let is_strip = open.strip == .Some(true)
+    // The controls float over the pages, so hiding them moves nothing.
+    let room = nako.ui.spot(0.0, 0.0, full.w, if is_strip { full.h + s.under } else { full.h })
+    let top = if open.is_bare { 0.0 } else { READER_BAR }
+    let free = nako.ui.spot(0.0, top, full.w, room.h - top)
     s.paper.open(room)
-    if open.waits { s.paper.spinner(room) } else if open.failed || open.links.is_empty() { s.empty(room, "Can't load this chapter") } else if is_strip {
+    let controls = if open.is_bare { "Show controls" } else { "Hide controls" }
+    if open.waits { s.paper.spinner(room) } else if open.failed || open.links.is_empty() { s.empty(free, "Can't load this chapter") } else if is_strip {
+        s.paper.press(free, controls, 0.0, false, .None, .Controls)
         let w = s.strip_width()
         let y = room.y - open.into
         let i = open.page
@@ -321,11 +328,14 @@ priv fn State.reader_page(mut s: State, r: Reading, open: Reader) {
         if s.drag > 0.0 && open.page > 0 { s.whole_page(room, open.links[open.page - 1], s.drag - full.w) }
         for i in open.page + 1..std.num.min(open.page + 3, open.links.len()) { s.needs.push(Need { link: open.links[i].clone(), is_cover: false }) }
         if open.page > 0 { s.needs.push(Need { link: open.links[open.page - 1].clone(), is_cover: false }) }
-        s.paper.press(nako.ui.spot(0.0, room.y, full.w / 3.0, room.h), "Previous page", 0.0, false, .None, .Turn(false))
-        s.paper.press(nako.ui.spot(full.w / 3.0, room.y, full.w * 2.0 / 3.0, room.h), "Next page", 0.0, false, .None, .Turn(true))
+        s.paper.press(nako.ui.spot(0.0, free.y, full.w / 3.0, free.h), "Previous page", 0.0, false, .None, .Turn(false))
+        s.paper.press(nako.ui.spot(full.w / 3.0, free.y, full.w / 3.0, free.h), controls, 0.0, false, .None, .Controls)
+        s.paper.press(nako.ui.spot(full.w * 2.0 / 3.0, free.y, full.w / 3.0, free.h), "Next page", 0.0, false, .None, .Turn(true))
     }
-    let bar = nako.ui.spot(0.0, 0.0, full.w, 56.0)
+    if open.is_bare { return }
+    let bar = nako.ui.spot(0.0, 0.0, full.w, READER_BAR)
     s.paper.open(bar)
+    s.paper.block(bar, nako.ui.PAPER, 0.0)
     s.paper.icon_button(nako.ui.spot(12.0, 10.0, 36.0, 36.0), nako.ui.IconButton { label: "Back", icon: BACK.clone(), size: 20.0 }, .Back)
     let modes: [Msg; 2] = [.Strip(false), .Strip(true)]
     let layout = nako.ui.Segments { label: "Layout", words: ["Pages", "Scroll"], picked: if is_strip { 1 } else { 0 } }

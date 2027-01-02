@@ -7,7 +7,7 @@ pub enum Tab { Library, Browse, Extensions }
 pub enum Msg {
     Go(Tab), Side, Typed { key: str, text: str }, Enter, Back,
     PickList, Pick(str), SeeAll(str),
-    Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
+    Open(nanga.core.Book), Read(u64), Keep, Turn(bool), Strip(bool), Controls, Bar(nako.ui.BarOp), Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     AskRepo, AddRepo, DropRepo(str), Install(str), Remove(str), Dismiss,
     Step(u64), Welcomed, Connect, Disconnect, PickEntry, Track(u64),
     AskServer, AddServer, DropServer, PullSheet(Option<f32>),
@@ -21,8 +21,9 @@ pub struct Found { pub source: str, pub books: Vec<nanga.core.Book> = [], pub pa
 
 pub struct Reading { pub source: nanga.core.Source, pub book: nanga.core.Book, pub about: nanga.core.About = nanga.core.About {}, pub waits: bool = true, pub failed: bool = false }
 
-/// `into` is how far down `page` the window's top is, in a strip.
-pub struct Reader { pub chapter: u64, pub links: Vec<nanga.core.Link> = [], pub page: u64 = 0, pub into: f32 = 0.0, pub strip: Option<bool> = .None, pub waits: bool = true, pub failed: bool = false }
+/// `into` is how far down `page` the window's top is, in a strip. The first page starts below the bar, so there it can be negative.
+/// `is_bare` hides the controls.
+pub struct Reader { pub chapter: u64, pub links: Vec<nanga.core.Link> = [], pub page: u64 = 0, pub into: f32 = 0.0, pub strip: Option<bool> = .None, pub is_bare: bool = false, pub waits: bool = true, pub failed: bool = false }
 
 /// `id` is none while it loads, and stays so when `failed`.
 @derive(Copy)
@@ -223,7 +224,7 @@ priv fn State.read(mut s: State, i: u64) {
     let page: u64 = if s.progress() is .Some(was) && was.chapter == chapter.id && !was.done.contains(chapter.id) { was.page } else { 0 }
     let strip = nanga.core.layout_of(s.saved.layouts, r.source.id, r.book.id, r.about)
     s.turn += 1
-    s.reader = .Some(Reader { chapter: i, page, strip })
+    s.reader = .Some(Reader { chapter: i, page, into: strip_start(page), strip })
     let ask = Ask.Pages { turn: s.turn, source: r.source.clone(), chapter }
     s.asks.push(move ask)
 }
@@ -231,6 +232,9 @@ priv fn State.read(mut s: State, i: u64) {
 /// How tall a page is in a strip `w` wide. One that isn't here yet is guessed.
 pub fn State.strip_height(s: State, url: str, w: f32) -> f32 { if s.pictures.lookup(url) is .Some(p) && p.w > 0.0 { p.h * w / p.w } else { w * 1.5 } }
 pub fn State.strip_width(s: State) -> f32 { std.f32.min(s.window.w, 800.0) }
+
+/// Where a strip opened at `page` starts.
+priv fn strip_start(page: u64) -> f32 { if page == 0 { -READER_BAR } else { 0.0 } }
 
 /// Moves a strip, stopping at both ends.
 priv fn State.slide(mut s: State, dy: f32) {
@@ -244,7 +248,8 @@ priv fn State.slide(mut s: State, dy: f32) {
     let moved = page != open.page
     let next = open.clone()
     next.page = page
-    next.into = std.f32.max(0.0, into)
+    next.into = std.f32.max(strip_start(page), into)
+    if moved || next.into != open.into { next.is_bare = true }
     s.reader = .Some(move next)
     if moved { s.mark() }
 }
@@ -256,6 +261,7 @@ priv fn State.turn_page(mut s: State, ahead: bool) {
     if !ahead && open.page == 0 { return }
     let next = open.clone()
     next.page = if ahead { open.page + 1 } else { open.page - 1 }
+    next.is_bare = true
     s.reader = .Some(move next)
     s.mark()
 }
@@ -397,11 +403,12 @@ pub fn State.on(mut s: State, msg: Msg) {
             s.is_changed = true
         },
         .Turn(ahead) => s.turn_page(ahead),
+        .Controls => if s.reader is .Some(open) { let next = open.clone(); next.is_bare = !open.is_bare; s.reader = .Some(move next) },
         .Bar(op) => s.bars.act(op),
         .Strip(on) => if s.reader is .Some(open) && s.reading is .Some(r) {
             let next = open.clone()
             next.strip = .Some(on)
-            next.into = 0.0
+            next.into = strip_start(open.page)
             s.reader = .Some(move next)
             let own = nanga.core.Layout { source: r.source.id.clone(), book: r.book.id.clone(), strip: on, at: s.wall }
             s.saved.layouts.retain { one => one.source != own.source || one.book != own.book }
